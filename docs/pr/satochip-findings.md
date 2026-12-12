@@ -27,21 +27,32 @@ What Satochip's applet and client say the card can do, and a probe to confirm it
    - So 5 wrong PINs lock the card for good, and only a factory reset brings it back, empty.
    - From v0.16 that reset needs no PIN: anyone holding the card can wipe it, but not use it.
 
-### For Brent to decide
+### Brent's decisions (recorded in the README)
 
-- **The seed can't be made on the card.**
-  - Satochip's applet only imports a seed. `docs/milestone-3.md` says each card's seed is made on the card.
-  - The probe makes 32 random bytes on the PC, hands them to the card through the secure channel, and never shows or keeps them.
-  - Accept that (later, the phone would make it at setup), or ask Satochip for on-card generation.
-- **N in "After [N] wrong tries":** 5, if Satkeep keeps Satochip's setup.
+- **The seed can't be made on the card:** Satochip's applet only imports a seed, while `docs/milestone-3.md` says each card's seed is made on the card.
+  - **For this test card,** a seed made by the PC is fine. The probe makes 32 random bytes, hands them to the card through the secure channel, and never shows or keeps them.
+  - **The real product still needs a decision,** pending Satochip's answer on making the seed on the card. If the phone made it at setup, the phone would briefly hold 2 of the 3 Savings keys.
+- **PIN tries: 5.** So 5 wrong PINs lock the card for good, and that's the [N] in the brief's "Forgot PIN" line.
 
 ### New dependencies
 
-Two Python packages, for the probe only, installed into a local `.venv` and pinned in `probe/requirements.txt`. No Rust dependency changes; `cargo deny` is unaffected.
+Python packages, for the probe only, installed into a local `.venv`. No Rust dependency changes; `cargo deny` is unaffected.
+
+**Why each is here:**
 - **`pysatochip` 0.18.10** (LGPL-3.0, Satochip's own client). `docs/milestone-3.md` asks to prefer an existing, maintained implementation of Satochip's protocol, including its secure channel. Using it here means the findings test the card, not a port of ours.
 - **`pyscard` 2.3.2,** pysatochip's PC/SC layer, with a Windows wheel for Python 3.14.
+- **What they need on Windows with Python 3.14:**
+  - `cryptography` 50.0.2, with `cffi` 2.1.1 and `pycparser` 3.12;
+  - `pyopenssl` 26.4.0;
+  - `pycryptodomex` 3.24.2;
+  - `certifi` 2026.11.20;
+  - `pyaes` 1.6.1.
+- **`setuptools` 84.2.1,** only to build pyaes.
 
-pip also installs their own dependencies (`cryptography`, `pyopenssl`, `pycryptodomex`, `pyaes`, `certifi`).
+**How they're pinned** (`probe/requirements.txt`, `probe/build-requirements.txt`):
+- **Every package is pinned with its SHA-256,** taken from PyPI's metadata for the files pip installs on Windows x64 with CPython 3.14. pip installs with `--require-hashes`.
+- **Every version was at least 14 days old** on 11 December 2026. cryptography 51.0.1 and pyOpenSSL 26.5.1 are too new, so it's 50.0.2 and 26.4.0. pyOpenSSL 26.4.0 also requires cryptography below 51.
+- **Wheels only** (`--only-binary :all:`), **except pyaes,** which is published as source only (`--no-binary pyaes`), with its hash still checked. It's built with the hash-pinned setuptools installed first, and `--no-build-isolation`, so the build doesn't fetch an unpinned setuptools.
 
 ### Steps for Brent
 
@@ -60,6 +71,8 @@ The PIN is typed only into the probe, which doesn't show it.
 - `python satochip_probe.py selftest` passes here: the BIP340 vectors 0, 1, 4, 5 and 6, a wrong-message check, and the BIP86 tweak vector.
 - Not run against a card: the reader isn't attached to this session, and the PIN must be Brent's to type.
 - No Rust code changed.
+- The two requirement files read as pip reads them: 10 requirements, each pinned with `==` and a SHA-256, covering the whole dependency tree on Windows with CPython 3.14 (from each pinned version's own dependency list on PyPI).
+- **Not tried:** a real install. It would download the packages, so it's Brent's first step. If a hash or version doesn't match, pip stops before installing anything.
 
 ### Security review
 

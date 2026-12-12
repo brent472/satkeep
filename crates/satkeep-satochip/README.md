@@ -113,7 +113,9 @@ Each answer has two parts:
   - The applet only imports a seed (`INS 0x6C`, 16 to 64 bytes). There's no on-card generation in the source.
   - This conflicts with `docs/milestone-3.md`'s ground rule that "each card's seed is made on the card".
   - The probe does the next best thing: 32 random bytes, made in memory on the PC, handed to the card once through the secure channel, and never shown or kept. Nobody can ever see that card's seed.
-  - **For Brent to decide:** accept a seed made by the computer (and later the phone) at setup, or ask Satochip for on-card generation.
+  - **Brent's decision (11 December 2026):**
+    - **For this test card,** a seed made by the PC is fine.
+    - **The real product still needs a decision,** pending Satochip's answer on making the seed on the card. If the phone made the card's seed at setup, the phone would briefly hold 2 of the 3 Savings keys: its own phone key, and the card's seed until it's handed over and wiped. Together those can move Savings. The brief's rule is that no one key, or one place, can move Savings alone. So this needs Satochip's answer first, then the outside review.
 - **The secure channel:**
   - It's required for every command except GET STATUS and the two that open the channel.
   - It uses ECDH on secp256k1, then AES-128-CBC and HMAC-SHA1 with a counter against replays.
@@ -137,17 +139,30 @@ These need the USB card reader and the cards. **They never ask for your PIN in a
 - **Python:** the PC has Python 3.14, which works: `pyscard` 2.3.2 publishes a Windows wheel for it.
 - **The reader:** Windows' Smart Card service starts on its own when you plug the reader in.
 
-### 1. Install the probe's two packages (once)
+### 1. Install the probe's packages (once)
 
 In PowerShell:
 
 ```powershell
 cd C:\Users\Brent\Documents\twofold\crates\satkeep-satochip\probe
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install --require-hashes --only-binary :all: -r build-requirements.txt
+.venv\Scripts\python.exe -m pip install --require-hashes --only-binary :all: --no-binary pyaes --no-build-isolation -r requirements.txt
 ```
 
-This installs `pysatochip` 0.18.10, Satochip's own client library, and `pyscard` 2.3.2, which talks to the reader. pip also pulls in their own dependencies: `cryptography`, `pyopenssl`, `pycryptodomex`, `pyaes` and `certifi`. They go into `.venv`, which git ignores, not into your Python.
+**What this installs,** into `.venv` (which git ignores), not into your Python:
+- `pysatochip` 0.18.10, Satochip's own client library;
+- `pyscard` 2.3.2, which talks to the reader;
+- everything they need on Windows with Python 3.14: `cryptography` 50.0.2, `cffi` 2.1.1, `pycparser` 3.12, `pyopenssl` 26.4.0, `pycryptodomex` 3.24.2, `certifi` 2026.11.20 and `pyaes` 1.6.1.
+
+**How it's pinned:**
+- **Every package is pinned with its SHA-256 hash** (`requirements.txt`), and pip refuses anything else (`--require-hashes`).
+- **Every version was at least 14 days old** on 11 December 2026. cryptography 51.0.1 and pyOpenSSL 26.5.1 were too new, so the probe uses 50.0.2 and 26.4.0. pyOpenSSL 26.4.0 also requires cryptography below 51.
+- **Wheels only** (`--only-binary :all:`), so nothing is built on your PC, **except pyaes.**
+  - pyaes (1.6.1, 2017) is published as source only, so pip builds it (`--no-binary pyaes`). Its hash is still checked.
+  - The build uses `setuptools` 84.2.1, installed first from `build-requirements.txt`, hash-pinned and as a wheel. `--no-build-isolation` makes pip use that setuptools instead of fetching an unpinned one.
+
+If pip stops with a hash or version error, nothing has been installed outside `.venv`. Send me the message.
 
 ### 2. Check the probe itself (no card needed)
 
@@ -207,7 +222,8 @@ Copy the output of steps 2, 4 and 5 into the PR, or a chat. It holds versions, f
 Each one is written down here, as the project rules require.
 
 - **Key path `m/87'/1'/0'`:** the same test-only placeholder as every Satkeep key.
-- **PIN tries 5, PUK random:** Satochip's own defaults. Brief Section 19's "[N]" would be 5 if Satkeep keeps them.
+- **PIN tries 5, PUK random:** Satochip's own defaults, and **Brent's decision (11 December 2026): 5 tries.** So brief Section 19's "Forgot PIN" line reads "After 5 wrong tries…", and 5 wrong PINs lock the card for good.
+- **The probe's packages are hash-pinned and at least 14 days old,** wheels only except pyaes. See "The steps", step 1.
 - **The probe uses Satochip's own Python client (`pysatochip`).** It's maintained by Satochip and LGPL-3.0, so it's fine for a findings tool. Part A, step 2 chooses how the Rust crate talks to the card. `docs/milestone-3.md` asks to prefer an existing implementation, and otherwise to port it with established crypto crates.
 - **The test messages are SHA-256 of fixed strings,** printed with their signatures. They're never transactions.
 - **The probe's BIP340 verifier follows BIP340's reference code** and only verifies. It's checked against the official test vectors before every test run. ECDSA is verified with `cryptography`.

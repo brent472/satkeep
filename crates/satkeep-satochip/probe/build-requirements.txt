@@ -1,0 +1,7 @@
+# What pip needs to build pyaes, the one package published as source only.
+# Installed first and hash-pinned, so the build of pyaes doesn't fetch an
+# unpinned setuptools (requirements.txt is then installed with
+# --no-build-isolation). 84.2.1 was uploaded on 20 Oct 2026.
+
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
