@@ -1,0 +1,4 @@
+# Satochip's own client library and its PC/SC layer, for the probe only.
+# Not part of the Rust workspace. Install into a local .venv (see ../README.md).
+pysatochip==0.18.10
+pyscard==2.3.2

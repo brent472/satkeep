@@ -29,3 +29,6 @@ bitcoin-data/
 # Python bytecode (from running the exit drill scripts)
 __pycache__/
 *.pyc
+
+# Python virtual environments (the Satochip probe's .venv)
+.venv/
