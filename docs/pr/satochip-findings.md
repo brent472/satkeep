@@ -63,6 +63,23 @@ The PIN is typed only into the probe, which doesn't show it.
 
 ### Security review
 
-SECURITY_REVIEW_PLACEHOLDER
+**None.** I ran a security review of the diff (`/security-review`). Nothing reached the reporting threshold. What it checked:
+- **The PIN:**
+  - It's read only with `getpass`, twice, and is never in the command line, the environment, a print or a log.
+  - pysatochip's setup and PIN calls log only fixed text, and their errors carry tries left or status words, never the PIN.
+  - Logging is held at WARNING, so pysatochip's debug output (the card's certificate and serial) stays off.
+- **The PUK, the second PIN and PUK, and the seed:**
+  - All come from `secrets.token_bytes`.
+  - None is printed or written anywhere, and the seed is never even held in a variable.
+- **The wrong-PIN check:**
+  - The wrong PIN is random and redrawn if it ever equals the real one, so the real PIN is never sent as the wrong one.
+  - It uses one try of five, so the card can't lock.
+  - The cached PIN is cleared before each check that must be refused, so the library can't quietly unlock with it.
+- **Signing:** only two fixed test hashes are signed. Nothing builds or signs a transaction, and the script itself never signs.
+- **The verifiers:**
+  - BIP340 verification follows the reference and passes the official accepting and rejecting vectors.
+  - ECDSA is checked with `cryptography`.
+- **Injection and paths:** no shell, subprocess, `eval` or file paths from input.
+- **One caveat:** the review read pysatochip's `master` branch, not the pinned 0.18.10 tag. A diff between the two around PIN, setup and seed import would confirm they match.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
