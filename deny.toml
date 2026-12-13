@@ -37,6 +37,24 @@ ignore = [
     # a bdk_chain release moves to rusqlite >= 0.41 and that release is 14
     # days old.
     { id = "RUSTSEC-2026-0459", reason = "bundled SQLite via bdk_chain's rusqlite 0.31, no fixed bdk_chain yet; satkeep-cli only opens its own wallet.sqlite; remove when bdk_chain uses rusqlite >= 0.41" },
+    # RUSTSEC-2026-0649, -0650 and -0659, published December 2026, all in
+    # serde_json before 1.0.156/1.0.157: a RawValue taken from a map skips
+    # JSON validation; deeply nested untrusted input can overflow the stack;
+    # a bool map key can give a non-UTF-8 error message. The fix, 1.0.157,
+    # came out on 2026-12-07, so it's under 14 days old.
+    # Exposure: Satkeep reads JSON from its own files in the wallet folder and
+    # from the Bitcoin node or server it's pointed at (regtest and signet).
+    # The worst a hostile answer could do is crash the program or hand it
+    # unchecked JSON, which is then parsed into typed values or refused; it
+    # can't sign or move anything. Test networks only. Move to serde_json
+    # 1.0.157 on 2026-12-21 and remove these three entries.
+    { id = "RUSTSEC-2026-0649", reason = "serde_json < 1.0.157; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
+    { id = "RUSTSEC-2026-0650", reason = "serde_json < 1.0.157; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
+    { id = "RUSTSEC-2026-0659", reason = "serde_json < 1.0.156; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
+    # Yanked, not an advisory: every pin-project-lite release before 0.2.19
+    # (2026-12-02) has been yanked. 0.2.19 is under 14 days old, so 0.2.17
+    # stays until 2026-12-16; then move to 0.2.19 and remove this entry.
+    { crate = "pin-project-lite@0.2.17", reason = "every release before 0.2.19 is yanked; 0.2.19 is under 14 days old; move to 0.2.19 on 2026-12-16" },
 ]
 
 [bans]
