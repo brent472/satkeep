@@ -1,6 +1,6 @@
 # Upgrading the test card's applet to v0.16-0.2: the plan
 
-**Status: a plan only. Nothing here has been run.** Nothing is loaded, deleted or installed until Brent approves this plan, and then again before the destructive step (gate 4). **Only the test card, `2f2817b2`.** Brent's other two cards are never put on the reader while any of this runs.
+**Status: approved by Brent on 13 December 2026. Gate 0 next: Brent asks Satochip.** Nothing has been run on the card. Gate 4, the destructive step, still needs Brent's approval again. **Only the test card, `2f2817b2`.** Brent's other two cards are never put on the reader while any of this runs.
 
 **Why:** Brent's cards run applet v0.12-0.5, which has no Schnorr signing. So they can't sign Savings with a beneficiary, the Taproot shape (README, "Conclusion"). Satochip's latest applet, v0.16-0.2, has untweaked Schnorr. Upgrading the **test card** would show whether the Taproot shape works with a Satochip at all. It wouldn't make Brent's other cards, or shop cards, able to do it.
 
