@@ -13,7 +13,16 @@ This step answers four questions before any signing code depends on the card:
 
 Each answer has two parts:
 - **From the source:** what Satochip's open-source applet and client say.
-- **On the card:** what Brent's cards actually do, from the probe in `probe/`. These rows stay **pending** until Brent runs the steps below and the results are added.
+- **On the card:** what Brent's test card actually did, from the probe in `probe/`, run on 13 December 2026. That's card `2f2817b2`, the first 8 characters of its serial's SHA-1.
+
+## Conclusion (13 December 2026)
+
+**Brent's cards ship with applet v0.12-0.5.**
+- That's before Satochip added Schnorr signing (v0.14). On the test card, both Schnorr commands were refused as unknown instructions (`0x6D00`).
+- **These cards can sign plain Savings,** SegWit `wsh(sortedmulti(2,…))` with ECDSA. The test card made a valid ECDSA signature with DEVICE's key at `m/87'/1'/0'`.
+- **They can't sign Savings with a beneficiary,** the Taproot shape. Following `docs/milestone-3.md` ("If it can't, stop and report"), **the Taproot shape stops here for these cards.**
+- Plain Savings with this card can go on to Part A, step 2.
+- **Upgrading the test card's applet** to Satochip's latest (v0.16) is being looked into, as a plan first (`applet-upgrade-plan.md`, next). Nothing is installed until Brent approves it, and his other two cards are never touched.
 
 ## Findings
 
@@ -31,7 +40,12 @@ Each answer has two parts:
 - **GET STATUS (`0x3C`)** needs no PIN and no secure channel. It returns the protocol and applet versions first, then the PIN and PUK tries left, then flags: 2FA, seeded, set up, secure channel. Applets after v0.14-0.2 add Schnorr and Nostr feature policies.
 - **Hardware:** Schnorr needs a card with SHA-512, `ALG_EC_SVDP_DH_PLAIN_XY`, and an RSA engine that the applet uses for big-number arithmetic.
 
-**On the card:** pending (`probe status`, per card).
+**On the card** (`2f2817b2`, fresh):
+- **Applet v0.12-0.5:** protocol 0.12, applet 0.5.
+- **State:** not set up, not seeded, secure channel required.
+- **Feature policies:** v0.12 has none, so the Schnorr and Nostr policies are absent.
+- **Untweaked Schnorr expected from its version:** no.
+- Brent reports his other two cards also ship with v0.12. Their status hasn't been read with the probe.
 
 ### 2. Authenticity
 
@@ -44,9 +58,11 @@ Each answer has two parts:
 - A chain that validates only against pysatochip's test CA is reported as a failure.
 - It's available from applet v0.12. The certificate survives a factory reset.
 
-**On the card:** pending (`probe status`, per card).
-
-### 3. What the card signs
+**On the card** (`2f2817b2`): **not checked yet.**
+- **Fresh:** the check failed with `0x9C04`, "setup not done". On v0.12, a card that isn't set up doesn't export its certificate.
+- **After setup:** `status` crashed with `PinRequiredError` in `card_verify_authenticity`, at the certificate export. On v0.12, a set-up card wants the PIN before it exports its certificate.
+- **The fix:** `status` now asks for the PIN first, on a set-up card. The PIN isn't shown, and pressing Enter skips the check, since a wrong PIN uses a try. It reports any error instead of crashing.
+- **Pending:** Brent's rerun of `status` on the set-up test card.
 
 #### Common to both
 
@@ -64,7 +80,10 @@ Each answer has two parts:
 - `INS 0x7A` (`card_sign_transaction_hash`) signs with key `0xFF` and returns a DER signature.
 - The applet's own comment says the signature is **not normalised to low-S**. Satkeep must replace `s` with `n − s` when `s > n/2`, or nodes won't relay the transaction.
 
-**On the card:** pending (`probe test`).
+**On the card** (`2f2817b2`):
+- **DEVICE's key at `m/87'/1'/0'`:** `02fafef8f8d5240f92099d5584e03edbb87d1a2190d280ed1d1ab74bd9b2c6cdfe`.
+- **The signature:** a **valid** DER signature over the probe's test message.
+- **Low-S:** its `s` happened to be low. One signature proves nothing, so Satkeep still normalises `s` every time, as the applet's comment says to.
 
 #### Schnorr with an untweaked key, for the Taproot script path
 
@@ -85,12 +104,11 @@ Each answer has two parts:
   - Satochip still calls this feature beta.
   - Before v0.16-0.1, the tweak mode mixed a non-empty merkle root with XOR rather than BIP341. That doesn't affect the bypass. It also doesn't affect a key-path spend with no script tree (BIP86).
 
-**On the card:** pending (`probe test`). The probe checks three things:
-- the key the card stages is DEVICE's own key, untweaked;
-- the signature verifies under BIP340 for DEVICE's x-only key;
-- for comparison, the key-path tweak matches BIP341.
+**On the card** (`2f2817b2`, applet v0.12-0.5): **refused.**
+- **Untweaked Schnorr:** refused with `0x6D00`, "instruction not supported".
+- **Tweaked Schnorr (key path):** also refused with `0x6D00`.
 
-**If the card refuses the bypass,** Savings with a beneficiary can't use this card as it stands, and Part A stops there (`docs/milestone-3.md`).
+v0.12 has no Schnorr commands at all: the probe's checks (the staged key, the BIP340 signature, the BIP341 tweak) never got that far. **So Savings with a beneficiary can't use this card as it stands,** and the Taproot shape stops here for these cards (`docs/milestone-3.md`). See the conclusion at the top, and `applet-upgrade-plan.md`.
 
 ### 4. PIN rules
 
@@ -102,10 +120,16 @@ Each answer has two parts:
 - **Reset:** once locked, the card can only be **factory-reset**.
   - The reset erases the seed, the derived keys, the key slots, the PINs, the label and the settings. It keeps the authenticity certificate, so the card can be set up again as new.
   - From v0.16, it's one command that needs no PIN (`INS 0xFD`, P1 `0xAA`, P2 `0x55`).
-  - On v0.14, it's a sequence of removing and putting back the card. Satochip-Utils' "Factory reset" walks through it.
+  - Before v0.16 (v0.12 and v0.14), it's a sequence of removing and putting back the card. Satochip-Utils' "Factory reset" walks through it.
 - **So anyone holding the card can wipe it,** but can't sign with it or read its key. For Satkeep that's the same as losing the card: the owner recovers through "I lost my second key".
 
-**On the card:** pending. The probe checks that one wrong PIN uses one try and unlocks nothing, and that the right PIN gives the tries back. It doesn't run the tries out: that would lock the card.
+**On the card** (`2f2817b2`): as the source says.
+- **Setup:** done, with 5 PIN tries and a random PUK that was thrown away.
+- **No PIN:** the card refused to give DEVICE's key.
+- **One wrong PIN:** refused, with 4 tries left, and still no key.
+- **The right PIN:** the tries went back to 5.
+
+The probe doesn't run the tries out, since that would lock the card.
 
 ### 5. Other findings for the outside review
 
@@ -121,7 +145,7 @@ Each answer has two parts:
   - It uses ECDH on secp256k1, then AES-128-CBC and HMAC-SHA1 with a counter against replays.
   - The client learns the card's channel key from the card itself, so it should check that key against the authenticity certificate.
   - It's marked for the outside review, as Part A, step 2 asks.
-- **Networks:** the card doesn't know about networks and will derive any path, mainnet included. Satkeep must refuse a mainnet path before anything reaches the card, as the Ledger code does. The probe derives `m/87'/0'/0'` once, to record this. That's a public key from a test seed.
+- **Networks:** the card doesn't know about networks and will derive any path, mainnet included. **Confirmed on `2f2817b2`:** it derived `m/87'/0'/0'`. Satkeep must refuse a mainnet path before anything reaches the card, as the Ledger code does. That was a public key from a test seed.
 - **2FA:** the card's optional 2FA (an HMAC from a second device for every signature) stays off, as Satochip's setup leaves it.
 - **Updating a card:** shop cards come with the applet installed. Whether Brent's cards can take a newer applet is not known, and needs a question to Satochip if a card turns out too old.
 
@@ -176,7 +200,7 @@ It should say the verifier and the tweak **PASS** the official vectors (BIP340, 
 
 Plug the reader into a USB port and leave it empty.
 
-### 4. Read each card (no PIN, changes nothing)
+### 4. Read each card (changes nothing)
 
 Put one card on the reader, then:
 
@@ -185,6 +209,11 @@ Put one card on the reader, then:
 ```
 
 Do this for each of the three cards. Each prints its version, whether it's set up and seeded, its tries left, and whether authenticity passes.
+
+A fresh card needs no PIN. On a card that's set up, like the test card after step 5, v0.12 exports its certificate only after the PIN:
+- **`status` asks for it** first, without showing it.
+- **Press Enter to skip** the authenticity check instead.
+- **A wrong PIN uses one of the card's tries,** and the probe then reports it rather than retrying.
 
 ### 5. Test one fresh card
 
@@ -213,7 +242,8 @@ Copy the output of steps 2, 4 and 5 into the PR, or a chat. It holds versions, f
 
 ### If something goes wrong
 
-- **"No card found":** the card isn't on the reader, or the reader isn't plugged in.
+- **"No card found":** the card isn't on the reader, or the reader isn't plugged in. The probe waits up to 10 seconds for pysatochip to connect to the card.
+- **`status` asks for a PIN:** the card is set up, and on v0.12 its certificate needs the PIN. Type it, which isn't shown, or press Enter to skip the authenticity check.
 - **The test card says `Set up: True`:** don't run `test` on it. Pick another card, or tell me.
 - **The PIN is typed wrong twice in a row:** nothing is sent. The probe checks the two entries match before touching the card.
 

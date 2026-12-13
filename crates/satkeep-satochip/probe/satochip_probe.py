@@ -252,15 +252,45 @@ def status():
             # The bypass (untweaked Schnorr) arrived in v0.14-0.2.
             has_bypass = (v[0], v[1]) > (0, 14) or ((v[0], v[1]) == (0, 14) and (v[2], v[3]) >= (0, 2))
             print(f"  Untweaked Schnorr (bypass) expected from its version: {'yes' if has_bypass else 'no'}")
-        authentic, txt_ca, txt_subca, txt_device, txt_error = cc.card_verify_authenticity()
-        print(f"  Authenticity: {'PASSES' if authentic else 'FAILS'}")
-        for name, txt in (("CA", txt_ca), ("Sub-CA", txt_subca), ("Device", txt_device)):
-            first = next((line.strip() for line in str(txt).splitlines() if "Subject" in line or "CN" in line), str(txt).splitlines()[0] if txt else "")
-            print(f"    {name}: {first[:100]}")
-        if txt_error:
-            print(f"    Why it fails: {txt_error}")
+        authenticity(cc, d)
     finally:
         close(cc)
+
+
+def authenticity(cc, d):
+    """The authenticity check, reported rather than raised.
+
+    On applet v0.12, a set-up card exports its certificate only after the PIN
+    (Brent's card 2f2817b2: PinRequiredError), and a card not set up yet
+    refuses with 0x9C04. So on a set-up card the owner is asked for the PIN
+    first, hidden, and may skip the check instead: a wrong PIN uses a try.
+    """
+    if d.get("setup_done"):
+        print("  This card is set up: its PIN unlocks the certificate export (applet v0.12).")
+        print("  Type its PIN (not shown), or press Enter to skip the authenticity check.")
+        print(f"  A wrong PIN uses one of its tries ({d.get('PIN0_remaining_tries')} left).")
+        pin = getpass.getpass("  PIN: ")
+        if not pin:
+            print("  Authenticity: SKIPPED (no PIN given)")
+            return
+        try:
+            cc.card_verify_PIN_simple(pin)
+        except Exception as ex:
+            print(f"  Authenticity: NOT CHECKED: the PIN was refused ({failure(ex)})")
+            return
+        finally:
+            pin = None
+    try:
+        authentic, txt_ca, txt_subca, txt_device, txt_error = cc.card_verify_authenticity()
+    except Exception as ex:
+        print(f"  Authenticity: NOT CHECKED ({failure(ex)})")
+        return
+    print(f"  Authenticity: {'PASSES' if authentic else 'FAILS'}")
+    for name, txt in (("CA", txt_ca), ("Sub-CA", txt_subca), ("Device", txt_device)):
+        first = next((line.strip() for line in str(txt).splitlines() if "Subject" in line or "CN" in line), str(txt).splitlines()[0] if txt else "")
+        print(f"    {name}: {first[:100]}")
+    if txt_error:
+        print(f"    Why it fails: {txt_error}")
 
 
 def ask_test_pin():

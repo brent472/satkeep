@@ -2,6 +2,28 @@
 
 What Satochip's applet and client say the card can do, and a probe to confirm it on Brent's cards. **No signing code, and no crate code yet:** `crates/satkeep-satochip/` holds only the README and `probe/`, and it isn't in the Cargo workspace. Test cards and test networks only.
 
+### Results on Brent's test card (13 December 2026)
+
+Card `2f2817b2` runs **applet v0.12-0.5**, and Brent reports his other cards do too.
+
+| Check | Result |
+| --- | --- |
+| Setup | Done with 5 PIN tries |
+| No PIN | Refused |
+| One wrong PIN | Refused, 4 tries left |
+| The right PIN | Tries back to 5 |
+| DEVICE key at `m/87'/1'/0'` | `02fafef8f8d5240f92099d5584e03edbb87d1a2190d280ed1d1ab74bd9b2c6cdfe` |
+| ECDSA | Valid; `s` low on this one signature, and Satkeep normalises anyway |
+| Untweaked Schnorr | Refused, `0x6D00` (no such instruction on v0.12) |
+| Tweaked Schnorr | Refused, `0x6D00` |
+| Mainnet path | Derived, so Satkeep must refuse it |
+| Authenticity | Not checked yet. Fresh, it failed with `0x9C04` (setup not done). After setup, `status` crashed: v0.12 wants the PIN before exporting the certificate. Fixed; pending Brent's rerun. |
+
+**Conclusion:**
+- These cards can sign **plain Savings** (SegWit, ECDSA).
+- They **can't** sign **Savings with a beneficiary** (Taproot). Per `docs/milestone-3.md`, the Taproot shape stops here for them.
+- Upgrading the test card's applet comes next, as a plan only (`applet-upgrade-plan.md`).
+
 ### What's here
 
 - **`crates/satkeep-satochip/README.md`:** the findings, each with what Satochip's open-source applet and client say and a row for what Brent's cards actually do. Those rows stay **pending** until the probe is run. It also has the exact steps for Brent's PC.
@@ -77,6 +99,9 @@ The PIN is typed only into the probe, which doesn't show it.
   - **The fix:** `connect()` now waits, up to 10 seconds, until the observer has selected the Satochip applet and read its status. Satochip's own CLI simply sleeps 1 second there. Nothing else changed.
   - **The test's second connect:** it was already ready when the constructor returned, because the monitor thread already knows the card and runs the observer synchronously. The same wait covers it.
   - **Checked:** with a stand-in connector, the probe waits for an observer in another thread, returns at once when the observer ran in the constructor, and gives up with "No card found" after the timeout.
+- **`status` on a set-up card (after Brent's run):**
+  - It asks for the PIN, hidden, before the authenticity check, or skips the check if Enter is pressed. It reports errors instead of crashing.
+  - Checked with a stand-in card: right PIN, skip, wrong PIN, not set up, and an error inside the check. The PIN is never printed.
 - **Not tried:** a real install. It would download the packages, so it's Brent's first step. If a hash or version doesn't match, pip stops before installing anything.
 
 ### Security review
