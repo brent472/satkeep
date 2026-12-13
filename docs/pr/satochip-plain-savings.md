@@ -1,0 +1,86 @@
+## Satochip as DEVICE for plain Savings (Milestone 3, Part A, step 2)
+
+**Stacked on #42** (the findings): this PR's base is `satochip/findings`, so the diff shows only step 2. Once #42 is merged, the base becomes `main`.
+
+The new crate `satkeep-satochip` makes a Satochip card on a USB reader (PC/SC) the DEVICE key of **plain Savings only**: `wsh(sortedmulti(2,…))` with ECDSA. The CLI gets `satkeep card-key` and `satkeep sign --card`. **Taproot (Savings with a beneficiary) is left out** until the card question is settled: the test cards' v0.12 applet has no Schnorr signing. Test networks only. No card was touched while writing this.
+
+### How it signs
+
+The card has no screen, so everything is checked before it signs:
+
+1. **The wallet:** plain Savings on a test network. Otherwise it's refused before the payment is shown.
+2. **The payment:** the CLI shows it with the usual checks (every coin is this wallet's, and amounts match the wallet's own record) and asks `Approve? (y/N)`. Only then does it look for the card and ask for the PIN, unseen.
+3. **Each coin, without the card:**
+   - DEVICE's key is in it at `m/87'/1'/0'/{0,1}/i`, equal to the wallet's DEVICE key at that index;
+   - its script, rebuilt from the wallet's descriptor, matches both the coin and the PSBT's witness script;
+   - it signs with `SIGHASH_ALL`, and DEVICE hasn't signed it already.
+4. **The card:** its key at `m/87'/1'/0'` must be the wallet's DEVICE key, or nothing is sent to sign.
+5. **Signing:** for each coin, the card derives the key, which must match, then signs the BIP143 sighash. The signature is normalised to low-S and checked against DEVICE's key.
+6. **The PSBT changes only if every coin was signed.**
+
+**Paths:** only the master key, `m/87'/1'` (for fingerprints) and keys under `m/87'/1'/0'` are ever sent to the card. Mainnet's `m/87'/0'/…`, or anything else, is refused before a command goes out.
+
+### Ported from Satochip's own client
+
+There's no Rust Satochip client, so the secure channel and the card's signed answers are **ported from pysatochip 0.18.10**, onto RustCrypto's `aes`/`cbc` and libsecp256k1. The README maps each Rust function to the pysatochip function it ports.
+
+- **Checked against pysatochip itself:** `probe/make_vectors.py` ran pysatochip's channel and parsers on fixed inputs, from the probe's existing `.venv`, with nothing newly installed. The unit tests check the port gives byte-for-byte the same session keys, encrypted commands, decrypted answers and keys.
+- **The simulated card** (feature `simulated-card`, tests only) answers as the applet does, from its source. It isn't the applet: the real check is the hardware steps in the README, on test card `2f2817b2`.
+
+### Tests
+
+All run locally on Windows with `BITCOIND_EXE` set: the whole workspace passes (38 test binaries), and clippy `-D warnings` is clean.
+
+| Where | What |
+| --- | --- |
+| `satkeep-satochip` unit tests (11) | The channel and parsers match pysatochip's vectors. Changed or cut answers are refused, and so is a key signed by another authentikey. Only test-network paths pass. A PIN that can't be right (under 4 or over 16 characters) is refused before the card. |
+| `tests/simulated.rs` (11, regtest) | **Works:** the card's key is a `tpub` at `m/87'/1'/0'`; card plus PHONE, or plus HELPER, spends, even with a card that signs high-S. **Refused, with nothing signed and the PSBT unchanged:** the card alone (refused by Satkeep and, built by hand, by the node); a wrong PIN (count-down, blocked after 5, then even the right PIN); signing without the PIN; a card that isn't DEVICE; a mainnet path; a wallet with a beneficiary; another wallet's script; a card whose signature isn't DEVICE's; signing twice. |
+| `satkeep-cli/tests/card.rs` (3, regtest) | With no card: a wallet with a beneficiary is refused before the payment is shown; a declined payment never looks for a card or reads the PIN; `--card` conflicts with `--key-file`, `--key-stdin` and `--ledger`. |
+
+### On the real test card
+
+The README's "On the test card" section gives Brent's steps, all on regtest with card `2f2817b2` only:
+1. `card-key`;
+2. `create` with the card as DEVICE;
+3. pay with the card plus PHONE (the card alone is refused at `broadcast`);
+4. one wrong PIN, then the right one.
+
+The output is public keys and txids only. **Not run yet.**
+
+### Dependencies
+
+| Crate | Why | Licence |
+| --- | --- | --- |
+| `pcsc` 2.9.0, `pcsc-sys` 1.3.0 | The card reader, through the OS smart card service. Linux needs `libpcsclite-dev`: CI now installs it in every job that links the CLI (build, regtest, fuzz, exit drill, fuzz-long). | MIT |
+| `aes` 0.9.2, `cbc` 0.2.1, `block-padding` 0.4.2 | AES-128-CBC with PKCS#7 for the applet's secure channel (RustCrypto). `aes` 0.9.3 and up need Rust 1.89; the workspace is on 1.87. | MIT OR Apache-2.0 |
+| `rpassword` 7.5.5, `rtoolbox` 0.0.6 (CLI) | The PIN, typed without being shown. | Apache-2.0 |
+
+`getrandom`, `zeroize`, `bitcoin` and `secp256k1` were already in the build. HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin`/libsecp256k1. `fuzz/Cargo.lock` gains the same crates at the same versions.
+
+**`cargo deny check`:** bans, licences and sources **pass**. Advisories **fail, as they do on the base branch without this change:**
+- RUSTSEC-2026-0649, -0650 and -0659 (`serde_json`);
+- yanked `serde`, `serde_core`, `serde_derive` and `pin-project-lite`.
+
+None of the crates this PR adds is flagged. The fix belongs in its own PR.
+
+### Security review
+
+**Findings: none.** A security review of the diff (the `/security-review` method: a finding pass, then trying to disprove each, keeping only confidence 8 or higher) checked:
+- **What the card can be made to sign:** the wallet's shape, every coin's key, script and sighash type, the card's key against DEVICE's, test-network paths only, and the signatures (low-S, against DEVICE's key, kept only once every coin is signed).
+- **Amounts and fees:** the card path runs the same `check_inputs` as key signing, before approval.
+- **CLI flags:** no combination skips the approval.
+- **The PIN:** never an argument, never printed, `Debug` redacted, sent only encrypted, wiped from memory.
+- **The channel port** against pysatochip: key derivation, IVs that are never reused, the MAC, and checks on decrypted answers.
+- **The parsers' bounds and signature checks.**
+
+### Assumptions written down
+
+These are in the crate README:
+- **No screen:** the approval happens on the computer.
+- **The card's answers carry no MAC,** so every key and signature is checked against the wallet's DEVICE key.
+- **The channel isn't yet tied to a genuine Satochip:** authenticity is pending. A fake card or reader could learn the PIN, but it can't make DEVICE's signatures.
+- **The PIN is 4 to 16 characters,** never an argument and never printed. It's wiped from memory once sent.
+- **Exclusive reader access.**
+- **Applet 0.12 or newer, with 2FA off.**
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
