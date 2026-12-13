@@ -22,6 +22,7 @@ use zeroize::Zeroizing;
 
 use satkeep_cli::wallet_dir::{self, Config, MovingTo, Opened, TestNetwork};
 use satkeep_ledger::Ledger;
+use satkeep_satochip::{Card, Pin};
 use satkeep_cli::node;
 
 #[derive(Parser)]
@@ -157,7 +158,9 @@ enum Command {
     /// reads the key. With --allow-high-fee and a fee above the limit, the
     /// answer to the fee question comes before both. With --ledger, the
     /// Ledger shows the payment and asks instead of "Approve? (y/N)"; any
-    /// fee question is still answered here first.
+    /// fee question is still answered here first. With --card, the card has
+    /// no screen: the payment is approved here, then the card's PIN is asked
+    /// for (with --pin-stdin, read from the next line instead).
     Sign {
         #[arg(long)]
         psbt: PathBuf,
@@ -166,16 +169,25 @@ enum Command {
         yes: bool,
         /// File holding the private key (from `satkeep keygen`). There is
         /// deliberately no way to pass the key itself as an argument.
-        #[arg(long, required_unless_present_any = ["key_stdin", "ledger"], conflicts_with_all = ["key_stdin", "ledger"])]
+        #[arg(long, required_unless_present_any = ["key_stdin", "ledger", "card"], conflicts_with_all = ["key_stdin", "ledger", "card"])]
         key_file: Option<PathBuf>,
         /// Read the private key from standard input instead
-        #[arg(long, conflicts_with = "ledger")]
+        #[arg(long, conflicts_with_all = ["ledger", "card"])]
         key_stdin: bool,
         /// Sign as DEVICE with the Ledger on USB, after you approve the
         /// payment on its screen. The wallet must be registered on it
         /// (`satkeep ledger-register`).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "card")]
         ledger: bool,
+        /// Sign as DEVICE with the Satochip card on the card reader, after
+        /// you approve the payment here and type the card's PIN. Savings
+        /// without a beneficiary only, for now.
+        #[arg(long)]
+        card: bool,
+        /// With --card, read the card's PIN from standard input (the line
+        /// after the approval) instead of asking for it unseen. For tests.
+        #[arg(long, conflicts_with_all = ["key_file", "key_stdin", "ledger"])]
+        pin_stdin: bool,
         /// Approve, knowingly, a network fee above this wallet's limit for a
         /// check-in or move: shows the fee and its percentage and asks again
         /// on standard input. Without it, the limit refuses. Only for a
@@ -192,6 +204,15 @@ enum Command {
     /// Ledger can approve its payments, so again for the new wallet after
     /// `add-heir`. Saves the registration as ledger.json in the wallet folder.
     LedgerRegister,
+    /// Show your Satochip card's public key for Savings, after you type the
+    /// card's PIN. Use it as --device in `satkeep create`. A card can sign
+    /// only Savings without a beneficiary, for now.
+    CardKey {
+        /// Read the card's PIN from standard input instead of asking for it
+        /// unseen. For tests.
+        #[arg(long)]
+        pin_stdin: bool,
+    },
     /// Check a payment has the approvals it needs and send it to the network.
     Broadcast {
         #[arg(long)]
@@ -424,7 +445,31 @@ fn run(cli: Cli) -> Result<()> {
             fs::write(psbt, payment.to_string()).with_context(|| format!("writing {}", psbt.display()))?;
             println!("Added {added} signature{} to {}.", if added == 1 { "" } else { "s" }, psbt.display());
         }
-        Command::Sign { ref psbt, ref key_file, key_stdin, yes, allow_high_fee, ledger: false } => {
+        Command::Sign { ref psbt, card: true, pin_stdin, yes, allow_high_fee, .. } => {
+            let opened = cli.open()?;
+            let mut payment = read_psbt(psbt)?;
+            // A card signs only plain Savings on a test network: refused
+            // before the payment is shown or the card looked for.
+            satkeep_satochip::check_policy(&opened.policy)?;
+            let stdin = std::io::stdin();
+            let mut lines = stdin.lock().lines();
+            let ceiling = opened.config.fee_ceiling()?;
+            within_fee_ceiling(ceiling, allow_high_fee, &mut lines, |c| print_payment(&opened, &payment, c))?;
+            // The card has no screen: the payment is approved here, and the
+            // card signs only after. It checks nothing itself; Satkeep checks
+            // every coin is this wallet's and the card is DEVICE first.
+            if !yes {
+                ask_approval(&mut lines)?;
+            }
+            let mut card = Card::connect()?;
+            let pin = read_pin(pin_stdin, &mut lines)?;
+            card.unlock(&pin)?;
+            drop(pin);
+            let added = card.sign(&opened.policy, &mut payment)?;
+            fs::write(psbt, payment.to_string()).with_context(|| format!("writing {}", psbt.display()))?;
+            println!("Added {added} signature{} to {}.", if added == 1 { "" } else { "s" }, psbt.display());
+        }
+        Command::Sign { ref psbt, ref key_file, key_stdin, yes, allow_high_fee, ledger: false, card: false, .. } => {
             let opened = cli.open()?;
             let mut payment = read_psbt(psbt)?;
             let stdin = std::io::stdin();
@@ -432,13 +477,7 @@ fn run(cli: Cli) -> Result<()> {
             let ceiling = opened.config.fee_ceiling()?;
             within_fee_ceiling(ceiling, allow_high_fee, &mut lines, |c| print_payment(&opened, &payment, c))?;
             if !yes {
-                print!("Approve? (y/N) ");
-                std::io::stdout().flush()?;
-                let answer = lines.next().transpose().context("reading the answer")?.unwrap_or_default();
-                if !is_yes(&answer) {
-                    println!();
-                    bail!("not approved; nothing was signed");
-                }
+                ask_approval(&mut lines)?;
             }
             // Wiped from memory when dropped, like the phrase inside HolderKey.
             let text = Zeroizing::new(if key_stdin {
@@ -655,6 +694,18 @@ fn run(cli: Cli) -> Result<()> {
             println!("  {key}");
             println!("Use it as --device in `satkeep create`.");
         }
+        Command::CardKey { pin_stdin } => {
+            let mut card = Card::connect()?;
+            let stdin = std::io::stdin();
+            let pin = read_pin(pin_stdin, &mut stdin.lock().lines())?;
+            card.unlock(&pin)?;
+            drop(pin);
+            let key = card.public_key()?;
+            println!("DEVICE's public key, from your card:");
+            println!("  {key}");
+            println!("Use it as --device in `satkeep create`. The card can sign only Savings without a");
+            println!("beneficiary, for now.");
+        }
         Command::LedgerRegister => {
             let opened = cli.open()?;
             let mut device = Ledger::connect()?;
@@ -801,6 +852,31 @@ fn connect(url: &Option<String>, cookie: &Option<PathBuf>, network: TestNetwork)
 /// Savings), the network fee, and which path it needs. Refuses a payment
 /// that doesn't spend this wallet's coins, and a check-in or move whose
 /// fee is above `ceiling`.
+/// Asks "Approve? (y/N)" and reads the answer from `lines`; anything but
+/// yes stops here, with nothing signed.
+fn ask_approval(lines: &mut impl Iterator<Item = std::io::Result<String>>) -> Result<()> {
+    print!("Approve? (y/N) ");
+    std::io::stdout().flush()?;
+    let answer = lines.next().transpose().context("reading the answer")?.unwrap_or_default();
+    if !is_yes(&answer) {
+        println!();
+        bail!("not approved; nothing was signed");
+    }
+    Ok(())
+}
+
+/// The card's PIN: from the next line of `lines` with `from_stdin`, or else
+/// typed unseen at the terminal. Never echoed or printed, and wiped from
+/// memory once the card has it.
+fn read_pin(from_stdin: bool, lines: &mut impl Iterator<Item = std::io::Result<String>>) -> Result<Pin> {
+    let text = Zeroizing::new(if from_stdin {
+        lines.next().transpose().context("reading the PIN from standard input")?.unwrap_or_default()
+    } else {
+        rpassword::prompt_password("Card PIN (not shown): ").context("reading the PIN")?
+    });
+    Ok(Pin::new(text.trim_end_matches('\r'))?)
+}
+
 fn print_payment(opened: &Opened, payment: &Psbt, ceiling: FeeCeiling) -> Result<()> {
     let wallet = &opened.wallet;
     for (i, input) in payment.unsigned_tx.input.iter().enumerate() {

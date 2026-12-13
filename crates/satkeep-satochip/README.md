@@ -1,8 +1,134 @@
 # satkeep-satochip
 
-A Satochip card as DEVICE, the second key of a Satkeep Savings wallet. **Milestone 3, Part A, step 1: findings only.** There's no crate code yet, and this folder isn't in the Cargo workspace. Test cards and test networks only.
+A Satochip card as DEVICE, the second key of a Satkeep Savings wallet, over a USB card reader (PC/SC). Test cards and test networks only.
 
-This step answers four questions before any signing code depends on the card:
+- **Step 2 (this crate):** DEVICE's key, and ECDSA signing for **plain Savings only** (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI. Savings with a beneficiary (Taproot) is left out until the card question is settled: the test cards' applet (v0.12) has no Schnorr signing (step 1, below).
+- **Step 1 (findings):** what the cards can do, from Satochip's source and from Brent's test card, further down.
+
+## Step 2: what the crate does
+
+Three calls, the same shape as `satkeep-ledger`:
+
+1. **`Card::connect`** finds the first Satochip on any reader, holds it for this program alone (exclusive access), and reads its status. It refuses a card that isn't a Satochip, an applet older than 0.12, a card that isn't set up or has no seed, and a card with Satochip's second-factor approval on.
+2. **`Card::unlock`** opens Satochip's secure channel and sends the PIN through it. A wrong PIN says how many tries are left; the last one blocks the card's PIN for good (see "PIN rules").
+3. **`Card::public_key`** reads the card's key at `m/87'/1'/0'`, as `[fingerprint/87'/1'/0']tpub…/<0;1>/*`: DEVICE's key for `satkeep create --device`. **`Card::sign`** signs a plain Savings payment as DEVICE.
+
+**The card has no screen.** Once unlocked it signs any 32-byte hash it's sent, so everything is checked before it's asked, and the person approves the payment on the computer:
+
+1. The wallet must be plain Savings on a test network (`check_policy`). The CLI checks this before showing the payment.
+2. The CLI shows the payment, with its usual checks (every coin is an unspent coin of this wallet, and its amount matches the wallet's own record, so the fee shown is the fee paid), and asks `Approve? (y/N)`. Only then does it look for the card and ask for the PIN.
+3. `Card::sign` checks each coin without the card. DEVICE's key must be in it at `m/87'/1'/0'/{0,1}/i`, equal to the wallet's DEVICE key at that index. The coin's script, rebuilt from the wallet's own descriptor at that index, must match both the coin and the PSBT's witness script. It must sign with `SIGHASH_ALL`, and DEVICE mustn't have signed it already.
+4. The card's key at `m/87'/1'/0'` must be the wallet's DEVICE key, or nothing is sent to sign (`NotThisCard`).
+5. For each coin, the card derives the coin's key, which must be the one the wallet expects, and signs the BIP143 sighash Satkeep computed. The signature is normalised to low-S, since the applet doesn't, and checked against DEVICE's key.
+6. The PSBT is changed only if every coin was signed and every signature checked.
+
+**Paths:** the card is only ever asked for the master key and `m/87'/1'` (for the key's fingerprints), and keys under `m/87'/1'/0'`. Anything else, mainnet's `m/87'/0'/…` included, is refused before a command is sent (`NotTestPath`). The card itself would derive any path (step 1 confirmed it derives `m/87'/0'/0'`).
+
+### Where the code comes from
+
+`docs/milestone-3.md` asks to prefer Satochip's own implementation, and otherwise to port it with established crypto crates. There's no Satochip client in Rust, so the protocol is **ported from pysatochip 0.18.10**, Satochip's Python client:
+
+| Rust | pysatochip |
+| --- | --- |
+| `src/channel.rs`: the secure channel (host side) | `SecureChannel.py`; `card_initiate_secure_channel`, `card_encrypt_secure_channel`, `card_decrypt_secure_channel` and the retry in `card_transmit` (`CardConnector.py`) |
+| `src/response.rs`: the card's signed keys | `parse_initiate_secure_channel`, `parse_bip32_get_authentikey`, `parse_bip32_get_extendedkey`, `get_pubkey_from_signature` (`CardDataParser.py`) |
+| `src/lib.rs`: the commands | `card_select`, `card_get_status`, `card_verify_PIN_simple`, `card_bip32_get_authentikey`, `card_bip32_get_extendedkey`, `card_bip32_get_xpub`, `card_sign_transaction_hash` |
+
+- **The secure channel:** ECDH on secp256k1 (the x-coordinate of the shared point), HMAC-SHA1 for the AES-128 key (`"sc_key"`) and the MAC key (`"sc_mac"`), AES-128-CBC with PKCS#7 under an IV of 12 random bytes and an odd counter, and HMAC-SHA1 over each command. If the card has lost the channel (`0x9C20` to `0x9C23`), it's opened again and the command sent again, once, as pysatochip does.
+- **Recovering a key from the card's answer:** the card sends an x-coordinate and a signature by that key. pysatochip recovers the key from the signature and keeps the one with that x. Here the two keys with that x are tried, and the one whose signature checks is kept: the same answer, using signature checks only.
+- **Checked against pysatochip itself:** `probe/make_vectors.py` runs pysatochip's channel and parsers on fixed inputs, and `src/vectors.rs` holds what they produced. The unit tests check the port gives the same session keys, the same encrypted commands, the same decrypted answers and the same keys. The scalars there are made up (`0x11…` and so on) and never used for bitcoin.
+- **Left out:** 2FA, imported key slots, Schnorr and Taproot, seed import and setup (the probe does those), the authenticity certificate (still pending for the test card, see step 1), and the old applets' `0x74`/`0x75` speed-ups.
+
+### Dependencies
+
+| Crate | Why | Licence |
+| --- | --- | --- |
+| `pcsc` 2.9.0 (+ `pcsc-sys`) | Talks to the card reader through the operating system's smart card service (WinSCard on Windows, PC/SC Lite on Linux, CryptoTokenKit on macOS). The standard Rust binding. Linux builds need `libpcsclite-dev`; CI installs it. | MIT |
+| `aes` 0.9.2, `cbc` 0.2.1 (+ `block-padding`) | AES-128-CBC with PKCS#7, which the applet's secure channel uses. RustCrypto's. `aes` 0.9.2 because 0.9.3 and later need Rust 1.89, above the workspace's 1.87. | MIT OR Apache-2.0 |
+| `getrandom` 0.2 | Random bytes for the channel's session key and IVs, from the operating system. Already in the build. | MIT OR Apache-2.0 |
+| `zeroize` | Wipes the PIN and the channel keys from memory. Already in the build. | MIT OR Apache-2.0 |
+| `rpassword` 7.5.5 (+ `rtoolbox`), in the CLI | Asks for the card's PIN at the terminal without showing it. | Apache-2.0 |
+
+HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin` and `secp256k1` (libsecp256k1), already in the build, through `bdk_wallet`.
+
+### Tests
+
+- **Unit tests** (`cargo test -p satkeep-satochip --lib`): the channel and the parsers against pysatochip's vectors, and changed or cut answers refused. Only test-network paths are allowed, and a PIN that can't be right is refused before the card.
+- **Against the simulated card, on regtest** (`tests/simulated.rs`, needs `BITCOIND_EXE`). The simulated card (feature `simulated-card`) answers the commands as the applet does, from its source: secure channel, PIN tries, signed keys, DER signatures, optionally high-S.
+  - **Works:** the card's key is a `tpub` at `m/87'/1'/0'`; the card plus PHONE, or plus HELPER, spends, and the node relays it even when the card signs high-S.
+  - **Refused, with nothing signed and the PSBT unchanged:**
+    - the card alone: Satkeep refuses to finalize, and the node refuses it built by hand;
+    - a wrong PIN, five of them (blocked, and then even the right PIN), and signing without the PIN;
+    - a card that isn't the wallet's DEVICE;
+    - a mainnet path in the payment (and the card never asked for one);
+    - a wallet with a beneficiary;
+    - a coin whose script is another wallet's;
+    - a card whose signature isn't DEVICE's;
+    - signing twice.
+- **The CLI** (`crates/satkeep-cli/tests/card.rs`), with no card: a wallet with a beneficiary is refused before the payment is shown, a declined payment never looks for a card or reads the PIN, and `--card` takes no key file, `--key-stdin` or `--ledger`.
+- **The simulated card isn't the applet.** The real check is the hardware steps below, on the test card. A Java Card simulator (jCardSim) running Satochip's own applet in CI is proposed for step 3.
+
+### Assumptions (step 2)
+
+- **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. It still needs a second key to move Savings. Written down for the outside review (Part A, step 5).
+- **The card's answers aren't authenticated by the channel:** the applet sends no MAC on its answers. So no answer is trusted for what it says. Every key the card gives is checked against its authentikey's signature (as pysatochip does) and against the key the wallet expects, and every signature against DEVICE's key, before anything is kept.
+- **The channel isn't tied to a genuine Satochip yet.** The authentikey is read from the card itself. Checking it against Satochip's certificate (authenticity) is pending on the test card (step 1). For signing it doesn't matter much: a card that isn't DEVICE can't make DEVICE's signatures. But a fake reader or card could learn the PIN.
+- **PIN:** 4 to 16 characters, as the applet requires. Satkeep refuses anything else before sending it, so it can't cost a try. It's typed unseen (`rpassword`), or read from standard input with `--pin-stdin` (for tests), never taken as an argument, never printed or logged, and wiped from memory once sent.
+- **Exclusive access:** the reader is held for `satkeep` alone while it runs, so no other program can send the card commands mid-payment.
+- **Applet 0.12 or newer,** and 2FA off (Satochip's setup leaves it off).
+- **The card's derivation cache:** if the card says it's full (`0x9C01`), the command is sent again with the cache-emptying flag, as pysatochip does.
+
+### On the test card (Brent, on his PC)
+
+These use the test card `2f2817b2` only, already set up with your test PIN and a random seed. **Never your other two cards.** The PIN is typed only at `satkeep`'s prompt, which doesn't show it. Nothing it prints is secret.
+
+You need the reader plugged in, the test card on it, and a regtest node running, as for the CLI demo (`crates/satkeep-cli/README.md`).
+
+```powershell
+# 0. Build, and use a separate folder so the demo's keys and wallets stay as they are.
+cargo build -p satkeep-cli
+$tf   = ".\target\debug\satkeep.exe"
+$bcli = "C:\Program Files\Bitcoin\daemon\bitcoin-cli.exe"
+$env:SATKEEP_HOME = "$env:USERPROFILE\.satkeep-card"
+$keys = "$env:SATKEEP_HOME\regtest\keys"
+
+# 1. DEVICE's key, from the card: type the PIN when asked.
+$device = (& $tf card-key | Where-Object { $_ -like "  *" }).Trim()
+$device                                                  # DEVICE's key: send this back
+
+# 2. Fresh PHONE and HELPER keys, and plain Savings with the card as DEVICE.
+$phone  = (& $tf keygen --name phone  | Where-Object { $_ -like "  *" }).Trim()
+$helper = (& $tf keygen --name helper | Where-Object { $_ -like "  *" }).Trim()
+& $tf create --phone $phone --device $device --helper $helper
+
+# 3. Fund it: one block's reward, then 100 blocks to an address nobody can spend from.
+$nums = (& $bcli -regtest getdescriptorinfo "rawtr(50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0)" | ConvertFrom-Json).descriptor
+$burn = (& $bcli -regtest deriveaddresses $nums | ConvertFrom-Json)[0]
+$null = & $bcli -regtest generatetoaddress 1 (& $tf address).Trim()
+$null = & $bcli -regtest generatetoaddress 100 $burn
+
+# 4. Pay with the card and PHONE.
+& $tf send --to $burn --amount 1 --out pay1.psbt
+& $tf sign --psbt pay1.psbt --card                       # answer y, then type the PIN
+& $tf broadcast --psbt pay1.psbt                         # refused: one approval isn't enough
+& $tf sign --psbt pay1.psbt --key-file $keys\phone.key   # answer y
+& $tf broadcast --psbt pay1.psbt                         # sent
+
+# 5. One wrong PIN: refused, nothing signed. Then the right one gives the try back.
+& $tf send --to $burn --amount 1 --out pay2.psbt
+& $tf sign --psbt pay2.psbt --card                       # answer y, type a WRONG PIN: "4 tries left"
+& $tf sign --psbt pay2.psbt --card                       # answer y, type the right PIN: signed
+```
+
+**Send back** the output of steps 1, 4 and 5. It holds public keys, amounts and txids, and nothing secret. Step 1's key should be the one step 1 of the findings recorded (`02fafef8…` at `m/87'/1'/0'`); I'll check it against the `tpub`.
+
+- **"No card reader found" or "no Satochip found":** plug the reader in, or put the card on it.
+- **"in use by another program":** close Satochip-Utils or anything else using the reader.
+- **Don't type a wrong PIN more than once.** Five wrong PINs in a row lock the card for good.
+
+## Step 1: findings
+
+Step 1 answered four questions before any signing code depended on the card:
 
 1. Which applet version is on each card?
 2. Does the authenticity check pass, using Satochip's certificate?
@@ -15,7 +141,7 @@ Each answer has two parts:
 - **From the source:** what Satochip's open-source applet and client say.
 - **On the card:** what Brent's test card actually did, from the probe in `probe/`, run on 13 December 2026. That's card `2f2817b2`, the first 8 characters of its serial's SHA-1.
 
-## Conclusion (13 December 2026)
+### Conclusion (13 December 2026)
 
 **Brent's cards ship with applet v0.12-0.5.**
 - That's before Satochip added Schnorr signing (v0.14). On the test card, both Schnorr commands were refused as unknown instructions (`0x6D00`).
@@ -24,9 +150,9 @@ Each answer has two parts:
 - Plain Savings with this card can go on to Part A, step 2.
 - **Upgrading the test card's applet** to Satochip's latest (v0.16) is being looked into, as a plan first (`applet-upgrade-plan.md`). Nothing is installed until Brent approves it, and his other two cards are never touched.
 
-## Findings
+### Findings
 
-### 1. Applet version
+#### 1. Applet version
 
 **From the source** ([SatochipApplet](https://github.com/Toporin/SatochipApplet), releases and tags):
 - **Schnorr arrived in v0.14:**
@@ -47,7 +173,7 @@ Each answer has two parts:
 - **Untweaked Schnorr expected from its version:** no.
 - Brent reports his other two cards also ship with v0.12. Their status hasn't been read with the probe.
 
-### 2. Authenticity
+#### 2. Authenticity
 
 **From the source** (pysatochip `card_verify_authenticity`):
 - It needs no PIN.
@@ -64,7 +190,7 @@ Each answer has two parts:
 - **The fix:** `status` now asks for the PIN first, on a set-up card. The PIN isn't shown, and pressing Enter skips the check, since a wrong PIN uses a try. It reports any error instead of crashing.
 - **Pending:** Brent's rerun of `status` on the set-up test card.
 
-#### Common to both
+##### Common to both
 
 **From the source** (applet `Satochip.java` / `CardEdge.java`, pysatochip `CardConnector.py`):
 - **BIP32 derivation:** `INS 0x6D` derives a key at a path of up to 10 levels. Hardened levels are allowed, so `m/87'/1'/0'` works.
@@ -74,7 +200,7 @@ Each answer has two parts:
   - It never sees or parses a transaction. Satkeep computes the sighash.
   - It has no screen. Part A, step 5 writes this down for the outside review.
 
-#### ECDSA, for plain Savings
+##### ECDSA, for plain Savings
 
 **From the source:**
 - `INS 0x7A` (`card_sign_transaction_hash`) signs with key `0xFF` and returns a DER signature.
@@ -85,7 +211,7 @@ Each answer has two parts:
 - **The signature:** a **valid** DER signature over the probe's test message.
 - **Low-S:** its `s` happened to be low. One signature proves nothing, so Satkeep still normalises `s` every time, as the applet's comment says to.
 
-#### Schnorr with an untweaked key, for the Taproot script path
+##### Schnorr with an untweaked key, for the Taproot script path
 
 **From the source:** this is the decisive question, and the source says **yes**:
 - **Staging the key** (`INS 0x7C`, `card_taproot_tweak_privkey`) has two modes:
@@ -110,7 +236,7 @@ Each answer has two parts:
 
 v0.12 has no Schnorr commands at all: the probe's checks (the staged key, the BIP340 signature, the BIP341 tweak) never got that far. **So Savings with a beneficiary can't use this card as it stands,** and the Taproot shape stops here for these cards (`docs/milestone-3.md`). See the conclusion at the top, and `applet-upgrade-plan.md`.
 
-### 4. PIN rules
+#### 4. PIN rules
 
 **From the source** (applet `SETUP`, `VERIFY_PIN`, `UNBLOCK_PIN`, factory reset; pysatochip's `satochip-cli common-initial-setup`):
 - **Tries:** the number of PIN tries and PUK tries is chosen at setup, from 1 to 16. The PIN is 4 to 16 characters.
@@ -131,7 +257,7 @@ v0.12 has no Schnorr commands at all: the probe's checks (the staged key, the BI
 
 The probe doesn't run the tries out, since that would lock the card.
 
-### 5. Other findings for the outside review
+#### 5. Other findings for the outside review
 
 - **The seed can't be made on the card.**
   - The applet only imports a seed (`INS 0x6C`, 16 to 64 bytes). There's no on-card generation in the source.
@@ -149,11 +275,11 @@ The probe doesn't run the tries out, since that would lock the card.
 - **2FA:** the card's optional 2FA (an HMAC from a second device for every signature) stays off, as Satochip's setup leaves it.
 - **Updating a card:** shop cards come with the applet installed. Whether Brent's cards can take a newer applet is not known, and needs a question to Satochip if a card turns out too old.
 
-## The steps (on Brent's PC)
+### The steps (on Brent's PC)
 
 These need the USB card reader and the cards. **They never ask for your PIN in a chat.** Only the probe asks for it, in the console, without showing it. Nothing the probe prints is secret: copy its output into the PR.
 
-### Before you start
+#### Before you start
 
 - **The cards:**
   - Use **one** card for the test (step 5), a fresh one that has never been set up.
@@ -163,7 +289,7 @@ These need the USB card reader and the cards. **They never ask for your PIN in a
 - **Python:** the PC has Python 3.14, which works: `pyscard` 2.3.2 publishes a Windows wheel for it.
 - **The reader:** Windows' Smart Card service starts on its own when you plug the reader in.
 
-### 1. Install the probe's packages (once)
+#### 1. Install the probe's packages (once)
 
 In PowerShell:
 
@@ -188,7 +314,7 @@ python -m venv .venv
 
 If pip stops with a hash or version error, nothing has been installed outside `.venv`. Send me the message.
 
-### 2. Check the probe itself (no card needed)
+#### 2. Check the probe itself (no card needed)
 
 ```powershell
 .venv\Scripts\python.exe satochip_probe.py selftest
@@ -196,11 +322,11 @@ If pip stops with a hash or version error, nothing has been installed outside `.
 
 It should say the verifier and the tweak **PASS** the official vectors (BIP340, BIP86).
 
-### 3. Plug in the reader
+#### 3. Plug in the reader
 
 Plug the reader into a USB port and leave it empty.
 
-### 4. Read each card (changes nothing)
+#### 4. Read each card (changes nothing)
 
 Put one card on the reader, then:
 
@@ -215,7 +341,7 @@ A fresh card needs no PIN. On a card that's set up, like the test card after ste
 - **Press Enter to skip** the authenticity check instead.
 - **A wrong PIN uses one of the card's tries,** and the probe then reports it rather than retrying.
 
-### 5. Test one fresh card
+#### 5. Test one fresh card
 
 Put the test card on the reader. Its status should say `Set up: False`.
 
@@ -236,18 +362,18 @@ The probe refuses a card that's already set up or seeded, and changes nothing on
 
 **Afterwards,** that card stays set up with your test PIN and its random seed. It's the test card for the next steps. If it ever needs to start over, use Satochip-Utils' "Factory reset".
 
-### 6. Send the results
+#### 6. Send the results
 
 Copy the output of steps 2, 4 and 5 into the PR, or a chat. It holds versions, flags, public keys, test messages and signatures, and nothing secret. The "on the card" rows above are then filled in from it.
 
-### If something goes wrong
+#### If something goes wrong
 
 - **"No card found":** the card isn't on the reader, or the reader isn't plugged in. The probe waits up to 10 seconds for pysatochip to connect to the card.
 - **`status` asks for a PIN:** the card is set up, and on v0.12 its certificate needs the PIN. Type it, which isn't shown, or press Enter to skip the authenticity check.
 - **The test card says `Set up: True`:** don't run `test` on it. Pick another card, or tell me.
 - **The PIN is typed wrong twice in a row:** nothing is sent. The probe checks the two entries match before touching the card.
 
-## Assumptions
+### Assumptions
 
 Each one is written down here, as the project rules require.
 

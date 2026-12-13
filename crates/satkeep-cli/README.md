@@ -142,6 +142,21 @@ satkeep sign --psbt pay.psbt --ledger     # the Ledger shows the payment; approv
 - **The approval code is never shown.** `ledger.json` holds the Ledger's approval code for the wallet. It isn't secret, but `satkeep` never prints it or repeats the file in an error.
 - **The Ledger must sign every coin,** as with a key file; otherwise nothing is saved.
 
+## A Satochip card as DEVICE
+
+DEVICE can be a Satochip card on a USB card reader. This is Milestone 3, Part A, step 2: **Savings without a beneficiary only**, for now, since the test cards can't sign the beneficiary shape. How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md).
+
+```text
+satkeep card-key                          # type the card's PIN; use the key as --device
+satkeep create --phone … --device … --helper …
+satkeep sign --psbt pay.psbt --card       # approve here, then type the card's PIN
+```
+
+- **The card has no screen,** so `sign --card` shows the payment and asks `Approve? (y/N)` as with a key, and asks for the card's PIN only after you approve. A declined payment never looks for the card.
+- **The PIN is typed unseen,** never taken as an argument, never printed. `--pin-stdin` reads it from the line after the approval instead, for tests. A PIN under 4 or over 16 characters is refused before the card sees it, since a wrong PIN uses one of the card's tries.
+- **Only plain Savings.** `sign --card` refuses a wallet with a beneficiary before showing the payment. After `add-heir`, the card can't sign for the new wallet yet.
+- **The card must be DEVICE, and sign every coin,** or nothing is saved. Before the card signs anything, Satkeep checks every coin is this wallet's and the card's key is the wallet's DEVICE key.
+
 ## Demo on your own regtest node (PowerShell)
 
 This walks through every Savings path on a regtest node you run yourself:
@@ -285,6 +300,7 @@ $env:BITCOIND_EXE="C:\Program Files\Bitcoin\daemon\bitcoind.exe"; cargo test -p 
 | `tests/keys.rs` | A recovery phrase (quoted, unquoted or inside another argument) or an old `tprv` key anywhere on the command line is refused and never repeated, and there's no `--key` flag. `keygen` defaults to `~/.satkeep/<network>/keys`, writes a 12-word phrase, never overwrites, and refuses mainnet, odd names and non-`.key` files. Wallet files default to `~/.satkeep/<network>` and must match `--network`. |
 | `tests/wallet.rs` | create, address, balance and export work in both shapes; with no beneficiary, nothing opens with time and `savings.json` holds no heir fields. The tool refuses: check-in settings without `--heir`, the old `--device-r` and `--device-delay`, a node on another network, a mainnet `--network`, creating over an existing wallet, any policy the library refuses, and an old wallet with DEVICE_R (with a clear error). |
 | `tests/payments.rs` | The 2-of-3 flow: one approval is refused, two are sent, and change comes back. HEIR alone is refused one block early and works on time. DEVICE alone can never send: there's no such path, and its signature alone never satisfies 2 of 3. Without a beneficiary there's no heir path. HELPER alone, a stranger's key and bad input are all refused. Keys from `keygen` work end to end. |
+| `tests/card.rs` | With no card attached: `sign --card` refuses a wallet with a beneficiary before showing the payment; a declined payment never looks for a card or reads the PIN; `--card` takes no `--key-file`, `--key-stdin` or `--ledger`, and `--pin-stdin` goes only with `--card`. Signing with a card is tested against the simulated card in `satkeep-satochip`. |
 
 ## On signet
 
