@@ -177,14 +177,31 @@ def ecdsa_check(pubkey33, digest, der):
 # The card, through pysatochip.
 # ---------------------------------------------------------------------------
 
+CONNECT_TIMEOUT_S = 10
+
+
 def connect():
+    # pysatochip connects to the card, selects the applet and reads its status
+    # in its card-monitor observer (RemovalObserver.update), which can run in
+    # pyscard's monitor thread after CardConnector() has returned. Sending a
+    # command before then reaches an unconnected connection. So wait until the
+    # observer has selected the Satochip applet and read its status (it sets
+    # card_type, then setup_done), as Satochip's own CLI waits (it sleeps 1 s).
+    import time
+
     from pysatochip.CardConnector import CardConnector
 
     cc = CardConnector(loglevel=logging.WARNING)
-    if not cc.card_present:
-        print("No card found. Put one card on the reader and run this again.")
-        close(cc)
-        sys.exit(1)
+    deadline = time.monotonic() + CONNECT_TIMEOUT_S
+    while not (cc.card_type == "Satochip" and cc.setup_done is not None):
+        if time.monotonic() > deadline:
+            if cc.card_type not in ("card", "Satochip"):
+                print(f"The card on the reader is a {cc.card_type}, not a Satochip.")
+            else:
+                print("No card found. Put one card on the reader and run this again.")
+            close(cc)
+            sys.exit(1)
+        time.sleep(0.1)
     return cc
 
 

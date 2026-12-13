@@ -72,6 +72,11 @@ The PIN is typed only into the probe, which doesn't show it.
 - Not run against a card: the reader isn't attached to this session, and the PIN must be Brent's to type.
 - No Rust code changed.
 - The two requirement files read as pip reads them: 10 requirements, each pinned with `==` and a SHA-256, covering the whole dependency tree on Windows with CPython 3.14 (from each pinned version's own dependency list on PyPI).
+- **Fixed after Brent's first run** (install and `selftest` passed, then `status` failed before anything reached the card):
+  - **The cause:** pysatochip connects to the card, selects the applet and reads its status in its card-monitor observer, which can run after `CardConnector()` returns. The probe sent GET STATUS before then, on an unconnected connection, and pyscard 2.3 refused it ("Invalid protocol in transmit").
+  - **The fix:** `connect()` now waits, up to 10 seconds, until the observer has selected the Satochip applet and read its status. Satochip's own CLI simply sleeps 1 second there. Nothing else changed.
+  - **The test's second connect:** it was already ready when the constructor returned, because the monitor thread already knows the card and runs the observer synchronously. The same wait covers it.
+  - **Checked:** with a stand-in connector, the probe waits for an observer in another thread, returns at once when the observer ran in the constructor, and gives up with "No card found" after the timeout.
 - **Not tried:** a real install. It would download the packages, so it's Brent's first step. If a hash or version doesn't match, pip stops before installing anything.
 
 ### Security review
