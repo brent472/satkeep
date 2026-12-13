@@ -22,7 +22,16 @@ Card `2f2817b2` runs **applet v0.12-0.5**, and Brent reports his other cards do 
 **Conclusion:**
 - These cards can sign **plain Savings** (SegWit, ECDSA).
 - They **can't** sign **Savings with a beneficiary** (Taproot). Per `docs/milestone-3.md`, the Taproot shape stops here for them.
-- Upgrading the test card's applet comes next, as a plan only (`applet-upgrade-plan.md`).
+- **Upgrading the test card's applet** to v0.16-0.2 is a plan only, `crates/satkeep-satochip/applet-upgrade-plan.md`. Nothing is run until Brent approves it.
+  - **Tools:** GlobalPlatformPro v26.06.04 and Satochip's v0.16-0.2 CAP, with sizes and SHA-256s.
+  - **What gets erased:** everything the applet holds, including the authenticity certificate, so the upgraded card fails authenticity for good.
+  - **Gates:**
+    1. Ask Satochip whether these cards are locked.
+    2. Confirm it's card `2f2817b2`.
+    3. `gp --info`, with no keys.
+    4. One read-only try of the default key, once ever, since too many wrong keys brick the card.
+    5. Only then, with Brent's approval again, delete and install.
+  - **How we'd confirm it worked:** with `gp --list` and the probe.
 
 ### What's here
 

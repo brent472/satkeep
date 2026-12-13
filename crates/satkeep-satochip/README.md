@@ -22,7 +22,7 @@ Each answer has two parts:
 - **These cards can sign plain Savings,** SegWit `wsh(sortedmulti(2,…))` with ECDSA. The test card made a valid ECDSA signature with DEVICE's key at `m/87'/1'/0'`.
 - **They can't sign Savings with a beneficiary,** the Taproot shape. Following `docs/milestone-3.md` ("If it can't, stop and report"), **the Taproot shape stops here for these cards.**
 - Plain Savings with this card can go on to Part A, step 2.
-- **Upgrading the test card's applet** to Satochip's latest (v0.16) is being looked into, as a plan first (`applet-upgrade-plan.md`, next). Nothing is installed until Brent approves it, and his other two cards are never touched.
+- **Upgrading the test card's applet** to Satochip's latest (v0.16) is being looked into, as a plan first (`applet-upgrade-plan.md`). Nothing is installed until Brent approves it, and his other two cards are never touched.
 
 ## Findings
 
