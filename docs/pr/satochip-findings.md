@@ -129,7 +129,9 @@ The PIN is typed only into the probe, which doesn't show it.
 
 ### Security review
 
-**None.** I ran a security review of the diff (`/security-review`). Nothing reached the reporting threshold. What it checked:
+**Gate-0 update (16 December 2026): none.** A security review of that diff (`/security-review`) found nothing: it changes only Markdown (the README, the upgrade plan, this description), which the review treats as out of scope. It adds no commands, keys, PINs or secrets, and it removes the default-key try for Brent's cards rather than adding one.
+
+**The probe (earlier): none.** I ran a security review of the diff (`/security-review`). Nothing reached the reporting threshold. What it checked:
 - **The PIN:**
   - It's read only with `getpass`, twice, and is never in the command line, the environment, a print or a log.
   - pysatochip's setup and PIN calls log only fixed text, and their errors carry tries left or status words, never the PIN.
