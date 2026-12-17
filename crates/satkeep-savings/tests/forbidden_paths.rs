@@ -13,7 +13,7 @@ mod common;
 use common::{Holder, Node, Path, Savings};
 use satkeep_savings::bitcoin::psbt::Psbt;
 use satkeep_savings::bitcoin::{Amount, Sequence, Transaction};
-use satkeep_savings::{Delays, Error};
+use satkeep_savings::{Delays, Error, HeirShape};
 
 /// The node's reason for rejecting a spend whose script fails.
 const SCRIPT_FAILED: &str = "script-verify-flag-failed";
@@ -96,28 +96,27 @@ fn assert_not_enough_keys(r: &Refusal) {
     assert!(r.node.contains(SCRIPT_FAILED), "{:?}: {}", r.path, r.node);
 }
 
-fn setup(delays: Delays) -> (Node, Savings, u32) {
+fn setup(shape: HeirShape, delays: Delays) -> (Node, Savings, u32) {
     let node = Node::start();
-    let mut savings = Savings::new(delays);
+    let mut savings = Savings::new_in(shape, delays);
     let funded_at = savings.fund(&node, Amount::from_btc(1.0).unwrap());
     (node, savings, funded_at)
 }
 
-fn with_heir() -> (Node, Savings, u32) {
-    setup(Delays::with_heir(HEIR_DELAY).unwrap())
+fn with_heir(shape: HeirShape) -> (Node, Savings, u32) {
+    setup(shape, Delays::with_heir(HEIR_DELAY).unwrap())
 }
 
 fn plain() -> (Node, Savings, u32) {
-    setup(Delays::none())
+    setup(HeirShape::P2wsh, Delays::none())
 }
 
 // -------------------------------------------------- with a beneficiary ----
 
-#[test]
-fn phone_device_or_helper_alone_is_refused_even_after_the_heir_delay() {
+fn phone_device_or_helper_alone_is_refused_even_after_the_heir_delay(shape: HeirShape) {
     // DEVICE included: the card-only delayed path is gone, so DEVICE alone
     // never spends, however long the coin waits.
-    let (node, mut savings, funded_at) = with_heir();
+    let (node, mut savings, funded_at) = with_heir(shape);
     for holder in [Holder::Phone, Holder::Device, Holder::Helper] {
         let young = refused_everywhere(&mut savings, &node, &[holder]);
         assert_not_enough_keys(refusal(&young, Path::TwoOfThree));
@@ -129,9 +128,8 @@ fn phone_device_or_helper_alone_is_refused_even_after_the_heir_delay() {
     }
 }
 
-#[test]
-fn heir_alone_is_refused_one_block_before_its_delay() {
-    let (node, mut savings, funded_at) = with_heir();
+fn heir_alone_is_refused_one_block_before_its_delay(shape: HeirShape) {
+    let (node, mut savings, funded_at) = with_heir(shape);
     let delay = savings.heir_delay();
     savings.age_to(&node, funded_at, delay - 1);
     let refusals = refused_everywhere(&mut savings, &node, &[Holder::Heir]);
@@ -144,12 +142,11 @@ fn heir_alone_is_refused_one_block_before_its_delay() {
     assert_eq!(a.node, Ok(()));
 }
 
-#[test]
-fn heir_with_any_one_other_key_is_refused_before_the_heir_delay() {
+fn heir_with_any_one_other_key_is_refused_before_the_heir_delay(shape: HeirShape) {
     // Helper–heir collusion, and HEIR with either of the owner's keys.
     // Checked straight away and at the last block before the heir delay.
     for other in [Holder::Helper, Holder::Phone, Holder::Device] {
-        let (node, mut savings, funded_at) = with_heir();
+        let (node, mut savings, funded_at) = with_heir(shape);
         refused_everywhere(&mut savings, &node, &[Holder::Heir, other]);
         savings.age_to(&node, funded_at, savings.heir_delay() - 1);
         let refusals = refused_everywhere(&mut savings, &node, &[Holder::Heir, other]);
@@ -158,11 +155,10 @@ fn heir_with_any_one_other_key_is_refused_before_the_heir_delay() {
     }
 }
 
-#[test]
-fn heir_cannot_skip_its_delay_by_signing_a_shorter_sequence() {
+fn heir_cannot_skip_its_delay_by_signing_a_shorter_sequence(shape: HeirShape) {
     // The coin is old enough for a 1-block sequence, but the leaf demands
     // the full heir delay, so the script itself fails.
-    let (node, mut savings, funded_at) = with_heir();
+    let (node, mut savings, funded_at) = with_heir(shape);
     savings.age_to(&node, funded_at, savings.heir_delay() - 1);
     let a = attempt_edited(&mut savings, &node, Path::Heir, &[Holder::Heir], |psbt| {
         psbt.unsigned_tx.input[0].sequence = Sequence::from_height(1);
@@ -172,13 +168,12 @@ fn heir_cannot_skip_its_delay_by_signing_a_shorter_sequence() {
     assert!(reason.contains(SCRIPT_FAILED) && reason.contains("Locktime requirement not satisfied"), "{reason}");
 }
 
-#[test]
-fn bdk_alone_would_finalize_an_early_delayed_spend() {
+fn bdk_alone_would_finalize_an_early_delayed_spend(shape: HeirShape) {
     // Pins down why Satkeep checks coin ages itself (see spend::check_delays).
     // BDK accepts a sequence matching the leaf's delay without checking the
     // coin's age; only the network stops it. If this test starts failing,
     // BDK has changed and the README note about it should be updated.
-    let (node, mut savings, funded_at) = with_heir();
+    let (node, mut savings, funded_at) = with_heir(shape);
     savings.age_to(&node, funded_at, savings.heir_delay() - 1);
     let mut psbt = savings.build_unchecked(Path::Heir, &node.new_address());
     savings.sign(&mut psbt, &[Holder::Heir]);
@@ -187,9 +182,8 @@ fn bdk_alone_would_finalize_an_early_delayed_spend() {
     assert!(matches!(savings.finalize(&psbt), Err(Error::TooEarly { needed: HEIR_DELAY, has: 19, .. })));
 }
 
-#[test]
-fn library_refuses_to_build_an_heir_spend_one_block_early() {
-    let (node, mut savings, funded_at) = with_heir();
+fn library_refuses_to_build_an_heir_spend_one_block_early(shape: HeirShape) {
+    let (node, mut savings, funded_at) = with_heir(shape);
     let delay = savings.heir_delay();
     savings.age_to(&node, funded_at, delay - 1);
     let early = savings.build(Path::Heir, &node.new_address());
@@ -198,13 +192,12 @@ fn library_refuses_to_build_an_heir_spend_one_block_early() {
     assert!(savings.build(Path::Heir, &node.new_address()).is_ok());
 }
 
-#[test]
-fn bdk_alone_would_finalize_a_delayed_leaf_whose_sequence_has_no_delay() {
+fn bdk_alone_would_finalize_a_delayed_leaf_whose_sequence_has_no_delay(shape: HeirShape) {
     // The same OR, the other way round: once the coin is old enough, BDK
     // uses the heir leaf even though the input's sequence carries no delay,
     // so CSV fails on the network. Satkeep finalizes with miniscript's
     // PSBT-only finalizer instead, which refuses.
-    let (node, mut savings, funded_at) = with_heir();
+    let (node, mut savings, funded_at) = with_heir(shape);
     savings.age_to(&node, funded_at, savings.heir_delay());
     let mut psbt = savings.build_unchecked(Path::TwoOfThree, &node.new_address());
     savings.sign(&mut psbt, &[Holder::Heir]);
@@ -254,3 +247,13 @@ fn without_a_beneficiary_a_long_sequence_buys_nothing() {
     assert!(matches!(a.satkeep, Err(Error::NotEnoughApprovals)), "{:?}", a.satkeep.err());
     assert!(a.node.unwrap_err().contains(SCRIPT_FAILED));
 }
+
+in_both_shapes!(
+    phone_device_or_helper_alone_is_refused_even_after_the_heir_delay,
+    heir_alone_is_refused_one_block_before_its_delay,
+    heir_with_any_one_other_key_is_refused_before_the_heir_delay,
+    heir_cannot_skip_its_delay_by_signing_a_shorter_sequence,
+    bdk_alone_would_finalize_an_early_delayed_spend,
+    library_refuses_to_build_an_heir_spend_one_block_early,
+    bdk_alone_would_finalize_a_delayed_leaf_whose_sequence_has_no_delay,
+);

@@ -9,7 +9,7 @@ use bdk_wallet::descriptor::policy::Condition;
 use satkeep_savings::bitcoin::{Amount, FeeRate, Transaction};
 use satkeep_savings::checkin::{build_checkin, check_checkin, is_checkin};
 use satkeep_savings::spend::FeeCeiling;
-use satkeep_savings::{Delays, Error, spend};
+use satkeep_savings::{Delays, Error, HeirShape, spend};
 
 fn btc(n: f64) -> Amount {
     Amount::from_btc(n).unwrap()
@@ -28,10 +28,9 @@ fn check_in(savings: &mut Savings, node: &Node) -> (Transaction, u32) {
     (tx, node.height())
 }
 
-#[test]
-fn a_check_in_restarts_the_heir_delay_for_the_new_coin() {
+fn a_check_in_restarts_the_heir_delay_for_the_new_coin(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     let first = savings.fund(&node, btc(1.0));
     savings.fund(&node, btc(0.5));
     // One block before the first coin's heir path would open.
@@ -60,10 +59,9 @@ fn a_check_in_restarts_the_heir_delay_for_the_new_coin() {
     assert_eq!(node.accepts(&savings.finalize(&heir).unwrap()), Ok(()));
 }
 
-#[test]
-fn a_check_in_that_leaves_out_a_coin_is_refused() {
+fn a_check_in_that_leaves_out_a_coin_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     savings.fund(&node, btc(1.0));
     let delays = savings.delays();
     let stale = build_checkin(&mut savings.wallet, delays, FEE_RATE, FeeCeiling::DEFAULT).unwrap();
@@ -97,10 +95,9 @@ fn a_check_in_that_leaves_out_a_coin_is_refused() {
     assert!(check_checkin(&savings.wallet, &full, delays, FeeCeiling::DEFAULT).is_ok());
 }
 
-#[test]
-fn a_check_in_must_pay_only_back_into_savings() {
+fn a_check_in_must_pay_only_back_into_savings(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     savings.fund(&node, btc(1.0));
     let delays = savings.delays();
     let full = build_checkin(&mut savings.wallet, delays, FEE_RATE, FeeCeiling::DEFAULT).unwrap();
@@ -112,10 +109,9 @@ fn a_check_in_must_pay_only_back_into_savings() {
     assert!(matches!(check_checkin(&savings.wallet, &plain, delays, FeeCeiling::DEFAULT), Err(Error::NotACheckin)));
 }
 
-#[test]
-fn a_check_in_can_only_use_the_two_of_three_path() {
+fn a_check_in_can_only_use_the_two_of_three_path(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     let funded = savings.fund(&node, btc(1.0));
     savings.age_to(&node, funded, 20); // the heir path is open
     let delays = savings.delays();
@@ -154,15 +150,14 @@ fn savings_with_no_beneficiary_has_no_check_in() {
     assert!(matches!(check_checkin(&savings.wallet, &any, delays, FeeCeiling::DEFAULT), Err(Error::NoCheckinWithoutHeir)));
 }
 
-#[test]
-fn an_immature_coinbase_coin_holds_up_the_check_in() {
+fn an_immature_coinbase_coin_holds_up_the_check_in(shape: HeirShape) {
     // Only on test networks, where Savings can be funded by mining: a block
     // reward can't be spent for 100 blocks, so a check-in can't include it
     // and is refused until it can.
     use bdk_bitcoind_rpc::bitcoincore_rpc::RpcApi;
     use serde_json::{Value, json};
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     savings.fund(&node, btc(1.0));
     let address = savings.wallet.reveal_next_address(KeychainKind::External).address;
     node.rpc().call::<Value>("generatetoaddress", &[json!(1), json!(address.to_string())]).unwrap();
@@ -176,13 +171,12 @@ fn an_immature_coinbase_coin_holds_up_the_check_in() {
     assert_eq!(tx.input.len(), 2);
 }
 
-#[test]
-fn an_unconfirmed_incoming_coin_neither_blocks_nor_joins_a_check_in() {
+fn an_unconfirmed_incoming_coin_neither_blocks_nor_joins_a_check_in(shape: HeirShape) {
     // Anyone can send to a Savings address, with a low fee or as a
     // replaceable transaction. If the check-in had to include that coin, the
     // sender could stall it or knock it out by replacing the coin.
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     savings.fund(&node, btc(1.0));
     let address = savings.wallet.reveal_next_address(KeychainKind::External).address;
     node.send_to(&address, btc(0.5)); // not mined
@@ -214,10 +208,9 @@ fn an_unconfirmed_incoming_coin_neither_blocks_nor_joins_a_check_in() {
     assert_eq!(node.accepts(&tx), Ok(()));
 }
 
-#[test]
-fn a_confirmed_coin_left_out_is_still_refused() {
+fn a_confirmed_coin_left_out_is_still_refused(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     savings.fund(&node, btc(1.0));
     savings.fund(&node, btc(0.5));
     let delays = savings.delays();
@@ -242,10 +235,9 @@ fn a_confirmed_coin_left_out_is_still_refused() {
     ));
 }
 
-#[test]
-fn no_confirmed_coins_means_nothing_to_check_in() {
+fn no_confirmed_coins_means_nothing_to_check_in(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     let address = savings.wallet.reveal_next_address(KeychainKind::External).address;
     node.send_to(&address, btc(1.0)); // not mined
     savings.sync(&node);
@@ -253,10 +245,9 @@ fn no_confirmed_coins_means_nothing_to_check_in() {
     assert!(matches!(build_checkin(&mut savings.wallet, delays, FEE_RATE, FeeCeiling::DEFAULT), Err(Error::CheckinNoCoins)));
 }
 
-#[test]
-fn a_check_in_whose_fee_is_above_the_ceiling_is_refused() {
+fn a_check_in_whose_fee_is_above_the_ceiling_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(Delays::with_heir(20).unwrap());
+    let mut savings = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     savings.fund(&node, btc(1.0));
     savings.fund(&node, btc(0.5));
     let delays = savings.delays();
@@ -283,7 +274,7 @@ fn a_check_in_whose_fee_is_above_the_ceiling_is_refused() {
 
     // In a small Savings, the percentage ceiling refuses what the amount
     // ceiling allows: 1,000 sat/vB on 0.01 BTC is well over 5%.
-    let mut small = Savings::new(Delays::with_heir(20).unwrap());
+    let mut small = Savings::new_in(shape, Delays::with_heir(20).unwrap());
     small.fund(&node, btc(0.01));
     let small_delays = small.delays();
     let built = build_checkin(&mut small.wallet, small_delays, FeeRate::from_sat_per_vb_u32(1_000), FeeCeiling::DEFAULT);
@@ -293,3 +284,15 @@ fn a_check_in_whose_fee_is_above_the_ceiling_is_refused() {
         built.err()
     );
 }
+
+in_both_shapes!(
+    a_check_in_restarts_the_heir_delay_for_the_new_coin,
+    a_check_in_that_leaves_out_a_coin_is_refused,
+    a_check_in_must_pay_only_back_into_savings,
+    a_check_in_can_only_use_the_two_of_three_path,
+    an_immature_coinbase_coin_holds_up_the_check_in,
+    an_unconfirmed_incoming_coin_neither_blocks_nor_joins_a_check_in,
+    a_confirmed_coin_left_out_is_still_refused,
+    no_confirmed_coins_means_nothing_to_check_in,
+    a_check_in_whose_fee_is_above_the_ceiling_is_refused,
+);

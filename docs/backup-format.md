@@ -241,7 +241,7 @@ Nothing may follow. **The setup here is the plain copy:** it lets a viewer show 
   - DEVICE: "legal winner … yellow", `b8688df1`;
   - HELPER: "letter advice … above", `28645006`;
   - HEIR: "zoo … wrong", `3f635a63`.
-  - They are first the plain 2-of-3 wallet, then the Taproot wallet after adding a beneficiary, with the placeholder delays.
+  - They are first the plain 2-of-3 wallet, then the Taproot wallet after adding a beneficiary, with the placeholder delays. (Savings with a beneficiary is P2WSH since brief 3.43; the backup treats descriptors as text, so these vectors, made before then, still hold.)
 - **The device** answers the unlock request with `device-secret` directly.
 
 **Inputs:**

@@ -13,7 +13,18 @@ use crate::{Delays, Error, Role, SavingsKeys};
 /// spend; every spend must use one of the script leaves.
 pub const NUMS_POINT: &str = "0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0";
 
-/// The Savings wallet rules as a descriptor, in one of two shapes.
+/// Which script Savings with a beneficiary uses (brief 3.43).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeirShape {
+    /// P2WSH, signed with ECDSA: what Satkeep uses. See `docs/savings-segwit-heir.md`.
+    P2wsh,
+    /// Taproot with an unspendable internal key, signed with Schnorr: Milestone 1's
+    /// shape, kept and tested in the library but never used by the CLI, in case
+    /// the outside review prefers it.
+    Taproot,
+}
+
+/// The Savings wallet rules as a descriptor, in one of two shapes, both P2WSH.
 ///
 /// With no beneficiary yet, plain 2 of 3 in the standard P2WSH multisig
 /// format, with no delayed path. Bitcoin Core, Sparrow, Electrum and Nunchuk
@@ -23,16 +34,23 @@ pub const NUMS_POINT: &str = "0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d5
 /// wsh(sortedmulti(2, PHONE, DEVICE, HELPER))
 /// ```
 ///
-/// With a beneficiary, a Taproot policy where HEIR alone can also spend once
-/// a coin has waited the heir delay. Liana and Bitcoin Core read it:
+/// With a beneficiary, the same 2 of 3, or else HEIR alone once a coin has
+/// waited the heir delay. Liana and Bitcoin Core read it; Sparrow doesn't:
+///
+/// ```text
+/// wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(heir_delay))))
+/// ```
+///
+/// Adding a beneficiary later means a new wallet in the second shape and one
+/// transaction moving Savings to it ([`crate::migrate`]).
+///
+/// [`SavingsPolicy::new_taproot`] builds the beneficiary shape in Taproot
+/// instead, Milestone 1's version, which the CLI never uses:
 ///
 /// ```text
 /// tr(UNSPENDABLE, { multi_a(2, PHONE, DEVICE, HELPER),
 ///                   and_v(v:pk(HEIR), older(heir_delay)) })
 /// ```
-///
-/// Adding a beneficiary later means a new wallet in the second shape and one
-/// transaction moving Savings to it ([`crate::migrate`]).
 #[derive(Clone, Debug)]
 pub struct SavingsPolicy {
     keys: SavingsKeys,
@@ -42,9 +60,26 @@ pub struct SavingsPolicy {
 }
 
 impl SavingsPolicy {
-    /// Builds the descriptor. `delays` must have an heir delay exactly when
-    /// `keys` has a HEIR key. Refuses mainnet.
+    /// Builds the descriptor: plain 2 of 3, or with a beneficiary the P2WSH
+    /// shape. `delays` must have an heir delay exactly when `keys` has a HEIR
+    /// key. Refuses mainnet.
     pub fn new(keys: SavingsKeys, delays: Delays, network: Network) -> Result<Self, Error> {
+        Self::with_heir_shape(keys, delays, network, HeirShape::P2wsh)
+    }
+
+    /// Savings with a beneficiary in Taproot, Milestone 1's shape. Kept and
+    /// tested, but not used by the CLI. Refuses keys with no HEIR: plain
+    /// Savings has no Taproot version.
+    pub fn new_taproot(keys: SavingsKeys, delays: Delays, network: Network) -> Result<Self, Error> {
+        if keys.get(Role::Heir).is_none() {
+            return Err(Error::TaprootNeedsHeir);
+        }
+        Self::with_heir_shape(keys, delays, network, HeirShape::Taproot)
+    }
+
+    /// Builds Savings with a beneficiary in `shape`. Without one, `shape`
+    /// makes no difference: plain Savings is always `wsh(sortedmulti(…))`.
+    pub fn with_heir_shape(keys: SavingsKeys, delays: Delays, network: Network, shape: HeirShape) -> Result<Self, Error> {
         if network == Network::Bitcoin {
             return Err(Error::Mainnet);
         }
@@ -54,6 +89,12 @@ impl SavingsPolicy {
             (None, None) => Descriptor::<DescriptorPublicKey>::from_str(&format!(
                 "wsh(sortedmulti(2,{phone},{device},{helper}))"
             ))?,
+            // Any 2 of 3 first; only if that fails, HEIR's key and the delay.
+            // rust-miniscript's own compiler picks this script for "2 of 3,
+            // or else HEIR after the delay" when 2 of 3 is the likely path.
+            (Some(heir), Some(hd)) if shape == HeirShape::P2wsh => Descriptor::<DescriptorPublicKey>::from_str(
+                &format!("wsh(or_d(multi(2,{phone},{device},{helper}),and_v(v:pkh({heir}),older({hd}))))"),
+            )?,
             (Some(heir), Some(hd)) => {
                 // Build the tree with H itself as a stand-in internal key, then
                 // swap in the internal key computed from that tree.
@@ -71,6 +112,12 @@ impl SavingsPolicy {
         };
         descriptor.sanity_check()?;
         Ok(Self { keys, delays, network, descriptor })
+    }
+
+    /// The shape of Savings with a beneficiary: Taproot only if built with
+    /// [`Self::new_taproot`]. Plain Savings reports [`HeirShape::P2wsh`].
+    pub fn heir_shape(&self) -> HeirShape {
+        if matches!(self.descriptor, Descriptor::Tr(_)) { HeirShape::Taproot } else { HeirShape::P2wsh }
     }
 
     pub fn keys(&self) -> &SavingsKeys {
@@ -125,11 +172,11 @@ impl SavingsPolicy {
     ///
     /// This reads the rules back out of the compiled descriptor rather than
     /// restating them, so it catches mistakes in how the descriptor is built.
-    /// The unspendable internal key never signs. A role with no key in this
+    /// In Taproot, the unspendable internal key never signs. A role with no key in this
     /// wallet (HEIR, with no beneficiary) adds nothing.
     pub fn can_spend(&self, signers: &[Role], age_blocks: u16) -> bool {
         let keys: Vec<&DescriptorPublicKey> = signers.iter().filter_map(|r| self.keys.get(*r)).collect();
-        let lifted = self.descriptor.lift().expect("a Taproot miniscript descriptor always lifts");
+        let lifted = self.descriptor.lift().expect("a Savings miniscript descriptor always lifts");
         satisfied(&lifted, &keys, age_blocks)
     }
 }
@@ -200,9 +247,13 @@ mod tests {
     const TEST_HEIR_DELAY: u16 = 20;
 
     fn with_heir(heir_delay: u16) -> SavingsPolicy {
+        with_heir_in(HeirShape::P2wsh, heir_delay)
+    }
+
+    fn with_heir_in(shape: HeirShape, heir_delay: u16) -> SavingsPolicy {
         let [p, d, h, heir] = std::array::from_fn(|_| fresh(Network::Regtest));
         let keys = SavingsKeys::new(p, d, h, Some(heir)).unwrap();
-        SavingsPolicy::new(keys, Delays::with_heir(heir_delay).unwrap(), Network::Regtest).unwrap()
+        SavingsPolicy::with_heir_shape(keys, Delays::with_heir(heir_delay).unwrap(), Network::Regtest, shape).unwrap()
     }
 
     fn plain() -> SavingsPolicy {
@@ -211,8 +262,15 @@ mod tests {
         SavingsPolicy::new(keys, Delays::none(), Network::Regtest).unwrap()
     }
 
-    fn both_shapes() -> [SavingsPolicy; 3] {
-        [plain(), with_heir(crate::DEFAULT_HEIR_DELAY), with_heir(TEST_HEIR_DELAY)]
+    /// Plain Savings, and Savings with a beneficiary in both shapes, at the
+    /// default heir delay and a short one.
+    fn every_shape() -> Vec<SavingsPolicy> {
+        let mut all = vec![plain()];
+        for shape in [HeirShape::P2wsh, HeirShape::Taproot] {
+            all.push(with_heir_in(shape, crate::DEFAULT_HEIR_DELAY));
+            all.push(with_heir_in(shape, TEST_HEIR_DELAY));
+        }
+        all
     }
 
     /// Ages worth checking: zero, each side of the heir delay, and the
@@ -232,7 +290,7 @@ mod tests {
 
     #[test]
     fn matches_the_savings_rules_for_every_signer_set_and_age() {
-        for policy in both_shapes() {
+        for policy in every_shape() {
             for signers in signer_sets() {
                 let has = |r| signers.contains(&r);
                 for age in ages(&policy) {
@@ -248,7 +306,7 @@ mod tests {
 
     #[test]
     fn no_single_key_but_heir_can_ever_spend_alone() {
-        for policy in both_shapes() {
+        for policy in every_shape() {
             for role in [P, D, H] {
                 assert!(ages(&policy).iter().all(|&age| !policy.can_spend(&[role], age)), "{role} alone");
             }
@@ -267,22 +325,26 @@ mod tests {
 
     #[test]
     fn heir_can_spend_alone_only_from_its_delay() {
-        let policy = with_heir(crate::DEFAULT_HEIR_DELAY);
-        let h = policy.delays().heir().unwrap();
-        assert!(!policy.can_spend(&[Heir], 0));
-        assert!(!policy.can_spend(&[Heir], h - 1));
-        assert!(policy.can_spend(&[Heir], h));
+        for shape in [HeirShape::P2wsh, HeirShape::Taproot] {
+            let policy = with_heir_in(shape, crate::DEFAULT_HEIR_DELAY);
+            let h = policy.delays().heir().unwrap();
+            assert!(!policy.can_spend(&[Heir], 0));
+            assert!(!policy.can_spend(&[Heir], h - 1));
+            assert!(policy.can_spend(&[Heir], h));
+        }
     }
 
     #[test]
     fn heir_with_any_one_other_key_cannot_spend_before_the_heir_delay() {
-        let policy = with_heir(crate::DEFAULT_HEIR_DELAY);
-        let h = policy.delays().heir().unwrap();
-        for other in [P, D, H] {
-            for age in [0, h / 2, h - 1] {
-                assert!(!policy.can_spend(&[Heir, other], age), "HEIR + {other} at age {age}");
+        for shape in [HeirShape::P2wsh, HeirShape::Taproot] {
+            let policy = with_heir_in(shape, crate::DEFAULT_HEIR_DELAY);
+            let h = policy.delays().heir().unwrap();
+            for other in [P, D, H] {
+                for age in [0, h / 2, h - 1] {
+                    assert!(!policy.can_spend(&[Heir, other], age), "{shape:?}: HEIR + {other} at age {age}");
+                }
+                assert!(policy.can_spend(&[Heir, other], h));
             }
-            assert!(policy.can_spend(&[Heir, other], h));
         }
     }
 
@@ -293,12 +355,60 @@ mod tests {
         let heir_keys = SavingsKeys::new(p, d, h, Some(heir)).unwrap();
         let delay = Delays::with_heir(TEST_HEIR_DELAY).unwrap();
         assert!(matches!(SavingsPolicy::new(plain_keys, delay, Network::Regtest), Err(Error::HeirAndDelayMismatch)));
-        assert!(matches!(SavingsPolicy::new(heir_keys, Delays::none(), Network::Regtest), Err(Error::HeirAndDelayMismatch)));
+        assert!(matches!(
+            SavingsPolicy::new(heir_keys.clone(), Delays::none(), Network::Regtest),
+            Err(Error::HeirAndDelayMismatch)
+        ));
+        assert!(matches!(
+            SavingsPolicy::new_taproot(heir_keys, Delays::none(), Network::Regtest),
+            Err(Error::HeirAndDelayMismatch)
+        ));
+    }
+
+    #[test]
+    fn plain_savings_has_no_taproot_version() {
+        let [p, d, h] = std::array::from_fn(|_| fresh(Network::Regtest));
+        let keys = SavingsKeys::new(p, d, h, None).unwrap();
+        assert!(matches!(SavingsPolicy::new_taproot(keys, Delays::none(), Network::Regtest), Err(Error::TaprootNeedsHeir)));
+    }
+
+    #[test]
+    fn each_constructor_gives_its_shape() {
+        assert_eq!(plain().heir_shape(), HeirShape::P2wsh);
+        assert_eq!(with_heir(TEST_HEIR_DELAY).heir_shape(), HeirShape::P2wsh);
+        assert_eq!(with_heir_in(HeirShape::Taproot, TEST_HEIR_DELAY).heir_shape(), HeirShape::Taproot);
+        let [p, d, h, heir] = std::array::from_fn(|_| fresh(Network::Regtest));
+        let keys = SavingsKeys::new(p, d, h, Some(heir)).unwrap();
+        let delays = Delays::with_heir(TEST_HEIR_DELAY).unwrap();
+        assert_eq!(SavingsPolicy::new(keys.clone(), delays, Network::Regtest).unwrap().heir_shape(), HeirShape::P2wsh);
+        assert_eq!(SavingsPolicy::new_taproot(keys, delays, Network::Regtest).unwrap().heir_shape(), HeirShape::Taproot);
+    }
+
+    /// The checks from the design note (`docs/savings-segwit-heir.md`,
+    /// Section 1), on a real address of a wallet at the default heir delay.
+    #[test]
+    fn the_p2wsh_heir_script_is_sane_non_malleable_and_needs_a_signature() {
+        use crate::miniscript::descriptor::WshInner;
+        let policy = with_heir(crate::DEFAULT_HEIR_DELAY);
+        let (receive, _) = policy.receive_and_change();
+        let address = receive.at_derivation_index(0).unwrap();
+        let Descriptor::Wsh(wsh) = &address else { panic!("not P2WSH") };
+        let WshInner::Ms(ms) = wsh.as_inner() else { panic!("not a miniscript") };
+        assert!(ms.sanity_check().is_ok());
+        assert!(ms.is_non_malleable(), "non-malleable");
+        assert!(ms.requires_sig(), "every path needs a signature");
+        assert!(ms.within_resource_limits());
+        assert!(!ms.has_mixed_timelocks() && !ms.has_repeated_keys());
+        // 2 <3 keys> 3 CHECKMULTISIG, the heir check with HEIR's key hash, and
+        // 61,320 as a 3-byte push: 138 bytes.
+        assert_eq!(address.explicit_script().unwrap().len(), 138);
+        // At most 286 weight units to satisfy, allowing 73-byte signatures.
+        assert_eq!(address.max_weight_to_satisfy().unwrap().to_wu(), 286);
     }
 
     #[test]
     fn internal_key_is_derived_from_the_nums_point() {
-        for policy in both_shapes().into_iter().filter(SavingsPolicy::has_heir) {
+        for policy in every_shape().into_iter().filter(|p| p.heir_shape() == HeirShape::Taproot) {
             let Descriptor::Tr(tr) = policy.descriptor() else { panic!("not Taproot") };
             let DescriptorPublicKey::MultiXPub(internal) = tr.internal_key() else { panic!("not an xpub") };
             assert_eq!(internal.xkey.public_key, PublicKey::from_str(NUMS_POINT).unwrap());
@@ -308,15 +418,20 @@ mod tests {
     }
 
     #[test]
-    fn adding_an_heir_moves_to_taproot_and_changes_every_address() {
+    fn adding_an_heir_changes_every_address() {
         let [p, d, h, heir] = std::array::from_fn(|_| fresh(Network::Regtest));
         let plain_keys = SavingsKeys::new(p, d, h, None).unwrap();
         let heir_keys = plain_keys.with_heir(heir).unwrap();
+        let delays = Delays::with_heir(TEST_HEIR_DELAY).unwrap();
         let a = SavingsPolicy::new(plain_keys, Delays::none(), Network::Regtest).unwrap();
-        let b = SavingsPolicy::new(heir_keys, Delays::with_heir(TEST_HEIR_DELAY).unwrap(), Network::Regtest).unwrap();
+        let b = SavingsPolicy::new(heir_keys.clone(), delays, Network::Regtest).unwrap();
+        let c = SavingsPolicy::new_taproot(heir_keys, delays, Network::Regtest).unwrap();
         assert!(matches!(a.descriptor(), Descriptor::Wsh(_)), "no beneficiary: P2WSH");
-        assert!(matches!(b.descriptor(), Descriptor::Tr(_)), "with one: Taproot");
-        assert_ne!(a.receive_and_change().0, b.receive_and_change().0);
+        assert!(matches!(b.descriptor(), Descriptor::Wsh(_)), "with one: P2WSH too");
+        assert!(matches!(c.descriptor(), Descriptor::Tr(_)), "the Taproot version");
+        let first = |p: &SavingsPolicy| p.receive_and_change().0.at_derivation_index(0).unwrap().script_pubkey();
+        assert_ne!(first(&a), first(&b));
+        assert_ne!(first(&b), first(&c));
     }
 
     #[test]
@@ -342,12 +457,18 @@ mod tests {
     }
 
     #[test]
-    fn the_two_shapes_have_the_expected_leaves() {
+    fn each_shape_has_the_expected_script() {
         let plain = plain().export_descriptor();
         assert!(plain.starts_with("wsh(sortedmulti(2,") && plain.matches("/<0;1>/*").count() == 3, "{plain}");
         assert!(!plain.contains("older("), "no delayed path: {plain}");
 
         let policy = with_heir(crate::DEFAULT_HEIR_DELAY);
+        let k = |r| policy.keys().get(r).unwrap().to_string();
+        let expected = format!("wsh(or_d(multi(2,{},{},{}),and_v(v:pkh({}),older(61320))))", k(P), k(D), k(H), k(Heir));
+        let (body, _) = policy.export_descriptor().split_once('#').map(|(b, c)| (b.to_string(), c.to_string())).unwrap();
+        assert_eq!(body, expected, "PHONE, DEVICE, HELPER in that order, then HEIR's key hash and the delay");
+
+        let policy = with_heir_in(HeirShape::Taproot, crate::DEFAULT_HEIR_DELAY);
         let Descriptor::Tr(tr) = policy.descriptor() else { panic!("not Taproot") };
         let leaves: Vec<(u8, String)> = tr.iter_scripts().map(|(depth, ms)| (depth, ms.to_string())).collect();
         assert_eq!(leaves.len(), 2);
@@ -358,7 +479,7 @@ mod tests {
 
     #[test]
     fn descriptor_round_trips_through_text() {
-        for policy in both_shapes() {
+        for policy in every_shape() {
             let text = policy.descriptor().to_string();
             assert!(text.contains('#'), "has a checksum");
             assert_eq!(&Descriptor::<DescriptorPublicKey>::from_str(&text).unwrap(), policy.descriptor());
@@ -367,7 +488,7 @@ mod tests {
 
     #[test]
     fn splits_into_receive_and_change() {
-        for policy in both_shapes() {
+        for policy in every_shape() {
             let (receive, change) = policy.receive_and_change();
             assert!(receive.to_string().contains("/0/*"));
             assert!(change.to_string().contains("/1/*"));
@@ -377,14 +498,15 @@ mod tests {
 
     #[test]
     fn export_is_public_checksummed_and_parses_back() {
-        for policy in both_shapes() {
+        for policy in every_shape() {
             let exported = policy.export_descriptor();
             // Piece by piece: a random tpub or checksum can contain "prv".
             assert!(!satkeep_backup::setup::holds_private_key(&exported), "no private keys");
             assert!(satkeep_backup::setup::holds_private_key(&exported.replacen("tpub", "tprv", 1)), "the check works");
             let (body, checksum) = exported.split_once('#').expect("has a checksum");
             assert_eq!(checksum.len(), 8);
-            assert!((body.starts_with("tr(") || body.starts_with("wsh(sortedmulti(2,")) && body.contains("/<0;1>/*"));
+            let shape_ok = ["tr(", "wsh(sortedmulti(2,", "wsh(or_d(multi(2,"].iter().any(|start| body.starts_with(start));
+            assert!(shape_ok && body.contains("/<0;1>/*"), "{body}");
             assert_eq!(&Descriptor::<DescriptorPublicKey>::from_str(&exported).unwrap(), policy.descriptor());
 
             let (receive, change) = policy.export_receive_and_change();

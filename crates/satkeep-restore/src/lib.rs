@@ -15,6 +15,7 @@ pub mod bitcoind;
 pub mod keys;
 
 use std::path::Path;
+use std::str::FromStr;
 
 use anyhow::{Context, Result, bail};
 use satkeep_backup::bip39::Mnemonic;
@@ -132,8 +133,9 @@ pub struct HeirReport {
 }
 
 /// The heir's route: the Savings wallets in the kit's **plain** setup with
-/// one Taproot leaf where `heir` alone spends after a block delay
-/// (`and_v(v:pk(HEIR),older(N))`). Never asks for the second key and never
+/// one path where `heir` alone spends after a block delay
+/// (`and_v(v:pkh(HEIR),older(N))` in P2WSH, `and_v(v:pk(HEIR),older(N))` in
+/// a Taproot leaf). Never asks for the second key and never
 /// opens the backup, so the setup is unverified; HEIR's key can only ever
 /// sign for wallets that contain it.
 pub fn heir_wallets(kit: &Kit, heir: &AccountKey) -> Result<HeirReport> {
@@ -192,10 +194,15 @@ pub fn about(blocks: u32) -> String {
     }
 }
 
-/// Whether a Savings descriptor is the Taproot shape (with a beneficiary,
-/// for Liana) rather than the plain 2 of 3 (for Sparrow).
-pub fn is_taproot(descriptor: &str) -> bool {
-    descriptor.starts_with("tr(")
+/// Whether a Savings descriptor has a beneficiary: a path that opens after
+/// a delay, which Liana needs and Sparrow can't read. Read from the
+/// descriptor's own rules, not its shape: since brief 3.43 both shapes are
+/// P2WSH (and older kits may hold Taproot ones). A descriptor that doesn't
+/// parse counts as having none.
+pub fn has_beneficiary(descriptor: &str) -> bool {
+    use miniscript::policy::Liftable;
+    let Ok(parsed) = miniscript::Descriptor::<miniscript::DescriptorPublicKey>::from_str(descriptor) else { return false };
+    parsed.lift().is_ok_and(|policy| !policy.relative_timelocks().is_empty())
 }
 
 /// Which app to use for each Savings wallet: Liana with a beneficiary,
@@ -203,7 +210,7 @@ pub fn is_taproot(descriptor: &str) -> bool {
 pub fn routes(setup: &WalletSetup) -> String {
     let mut out = String::from("\nWhich app to use:\n");
     for (i, wallet) in setup.savings.iter().enumerate() {
-        let app = if is_taproot(&wallet.descriptor) {
+        let app = if has_beneficiary(&wallet.descriptor) {
             "Liana (`satkeep-restore liana`): it has a beneficiary"
         } else {
             "Sparrow (`satkeep-restore sparrow --out FILE`): it has no beneficiary"
@@ -232,7 +239,7 @@ pub fn wallets(setup: &WalletSetup) -> String {
     for (i, wallet) in setup.savings.iter().enumerate() {
         let what = match wallet.heir {
             None => "no beneficiary: any 2 of PHONE, DEVICE, HELPER (P2WSH)".to_owned(),
-            Some(h) => format!("with a beneficiary: any 2 of 3, or HEIR alone after {} blocks (Taproot)", h.heir_delay),
+            Some(h) => format!("with a beneficiary: any 2 of 3, or HEIR alone after {} blocks", h.heir_delay),
         };
         let current = if i + 1 == count { ", current" } else { "" };
         out += &format!("  Savings wallet {} of {count}{current}: {what}; birthday block {}\n", i + 1, wallet.birthday);
@@ -243,7 +250,9 @@ pub fn wallets(setup: &WalletSetup) -> String {
     out
 }
 
-/// "wsh" or "tr": Core keeps one active descriptor per shape.
+/// "wsh" or "tr": Core keeps one active descriptor per address type, so of
+/// the P2WSH wallets (both shapes since brief 3.43) only the newest is
+/// active. ("tr" is only in kits made before then.)
 fn shape(descriptor: &str) -> &str {
     descriptor.split('(').next().unwrap_or("")
 }

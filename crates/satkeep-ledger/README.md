@@ -12,11 +12,11 @@ The Ledger runs Ledger's own Bitcoin app (the **Bitcoin Test** version). Satkeep
 2. **Registering the wallet** (`Ledger::register`, `satkeep ledger-register`):
    - The Ledger shows the wallet's name, its rules and every key, and registers it once the owner approves.
    - It answers with an **approval code**: an HMAC over the wallet's name and rules, under a key only that Ledger has. The Ledger signs for a registered wallet only when handed back its code.
-   - Both Savings shapes register: plain 2 of 3 (`wsh(sortedmulti(2,…))`), and with a beneficiary (`tr(…,{multi_a(2,…),and_v(v:pk(HEIR),older(N))})`).
+   - Both Savings shapes register, both P2WSH: plain 2 of 3 (`wsh(sortedmulti(2,…))`), and with a beneficiary (`wsh(or_d(multi(2,…),and_v(v:pkh(HEIR),older(N))))`). Until brief 3.43 the second was Taproot; the Ledger takes either, as Satkeep hands it the whole descriptor.
    - **Before a request reaches the Ledger,** `register` checks that the wallet's DEVICE key has this Ledger's fingerprint.
 3. **Signing** (`Ledger::sign`, `satkeep sign --ledger`):
    - The Ledger shows the payment: amounts, addresses and network fee. It signs as DEVICE once the owner approves.
-   - It signs the 2-of-3 leaf, or the multisig script of plain Savings.
+   - It signs with ECDSA, for the 2 of 3 in either shape's script.
    - Satkeep keeps the result only if the Ledger signed every coin in the payment. Otherwise the PSBT is left as it was.
 
 The Ledger's signature alone moves nothing. Savings still needs a second key, or HEIR alone after the heir delay. The helper can't spend alone either, Ledger or not.
@@ -45,9 +45,9 @@ Each one is a placeholder or an observation, written down here as the project ru
 - **One registration per wallet.** Adding a beneficiary makes a new wallet, which needs its own registration before the Ledger can approve its payments.
   - The move itself is signed under the old wallet's registration.
   - The Ledger shows the move as a payment of everything to one outside address: the new wallet's first address, which `satkeep sign` also shows.
-- **The internal key.** In Savings with a beneficiary, the Ledger lists one more key than PHONE, DEVICE, HELPER and HEIR: the Taproot internal key that nobody can sign with (built from the NUMS point H; see `satkeep-savings`). The Bitcoin app labels such a key `dummy` from version 2.2.2.
-- **Bitcoin app version.** Both shapes need Taproot miniscript, so 2.2.1 or later, and the latest is best. CI uses 2.4.6, the version Satkeep was tested against.
-- **The network fee and amounts.** For plain Savings (P2WSH), every PSBT carries each coin's whole previous transaction, which the Ledger checks against the amount it signs. A Taproot signature covers every coin's amount anyway.
+- **Four keys, no more.** In Savings with a beneficiary the Ledger lists PHONE, DEVICE, HELPER and HEIR. (The Taproot shape, unused since brief 3.43, also had an internal key nobody can sign with, which the Bitcoin app labels `dummy` from version 2.2.2.)
+- **Bitcoin app version.** Savings with a beneficiary needs miniscript on SegWit, which the app has had since 2.1.0 (its changelog), and the latest is best. CI uses 2.4.6, the version Satkeep was tested against.
+- **The network fee and amounts.** Every Savings coin is P2WSH, whose signature covers only its own coin's amount. So every PSBT carries each coin's whole previous transaction, which the Ledger checks against the amount it signs, and Satkeep checks too (`check_inputs`).
 
 ## Tests
 

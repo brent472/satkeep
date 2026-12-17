@@ -32,7 +32,7 @@ use crate::bitcoin::{FeeRate, ScriptBuf};
 use crate::miniscript::descriptor::DescriptorPublicKey;
 use crate::checkin::HeirDelayRules;
 use crate::spend::{self, FeeCeiling, Path};
-use crate::{Delays, Error, SavingsPolicy};
+use crate::{Delays, Error, HeirShape, SavingsPolicy};
 
 fn move_marker() -> ProprietaryKey {
     ProprietaryKey { prefix: b"satkeep".to_vec(), subtype: 0, key: b"move".to_vec() }
@@ -43,15 +43,27 @@ fn move_marker() -> ProprietaryKey {
 /// least the minimum (see [`crate::DEFAULT_MIN_HEIR_DELAY`]), with room for
 /// the new wallet's check-ins before the heir path opens. Build it from the
 /// signer's own settings, never from a PSBT. Refuses if that's `from`
-/// itself.
+/// itself. The new wallet is P2WSH, the shape Satkeep uses.
 pub fn wallet_with_heir(
     from: &SavingsPolicy,
     heir: DescriptorPublicKey,
     heir_delay: Delays,
     rules: HeirDelayRules,
 ) -> Result<SavingsPolicy, Error> {
+    wallet_with_heir_in(HeirShape::P2wsh, from, heir, heir_delay, rules)
+}
+
+/// [`wallet_with_heir`] in a chosen shape. The library's tests use it to
+/// keep the Taproot version working; the CLI never asks for Taproot.
+pub fn wallet_with_heir_in(
+    shape: HeirShape,
+    from: &SavingsPolicy,
+    heir: DescriptorPublicKey,
+    heir_delay: Delays,
+    rules: HeirDelayRules,
+) -> Result<SavingsPolicy, Error> {
     rules.check(heir_delay)?;
-    let to = SavingsPolicy::new(from.keys().with_heir(heir)?, heir_delay, from.network())?;
+    let to = SavingsPolicy::with_heir_shape(from.keys().with_heir(heir)?, heir_delay, from.network(), shape)?;
     if to.descriptor() == from.descriptor() {
         return Err(Error::MoveToWrongWallet);
     }
@@ -82,7 +94,8 @@ pub fn pays_to(psbt: &Psbt, to: &SavingsPolicy) -> bool {
 fn check_target(from: &SavingsPolicy, to: &SavingsPolicy, rules: HeirDelayRules) -> Result<(DescriptorPublicKey, u16), Error> {
     let heir = to.keys().get(crate::Role::Heir).ok_or(Error::MoveToWrongWallet)?.clone();
     let heir_delay = to.delays().heir().ok_or(Error::MoveToWrongWallet)?;
-    let expected = match wallet_with_heir(from, heir.clone(), to.delays(), rules) {
+    // `to` comes from the signer's own settings, so its shape does too.
+    let expected = match wallet_with_heir_in(to.heir_shape(), from, heir.clone(), to.delays(), rules) {
         Err(e @ (Error::HeirDelayTooShort { .. } | Error::CheckinTooLate { .. })) => return Err(e),
         Err(_) => return Err(Error::MoveToWrongWallet),
         Ok(expected) => expected,

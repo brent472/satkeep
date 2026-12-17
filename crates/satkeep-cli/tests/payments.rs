@@ -119,8 +119,8 @@ fn helper_alone_cannot_send() {
     let err = cli.fails(&["broadcast", "--psbt", &psbt]);
     assert!(err.contains("not enough keys have approved"), "{err}");
 
-    // Nor through a delayed path once it's open. A PSBT carries every leaf,
-    // so HELPER can still add its 2-of-3 signature, but that alone
+    // Nor through a delayed path once it's open. A PSBT carries the whole
+    // script, so HELPER can still add its 2-of-3 signature, but that alone
     // satisfies nothing.
     node.mine(19);
     let heir_psbt = cli.path("heir.psbt");
