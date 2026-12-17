@@ -65,7 +65,9 @@ None of the crates this PR adds is flagged. The fix belongs in its own PR.
 
 ### Security review
 
-**Findings: none.** A security review of the diff (the `/security-review` method: a finding pass, then trying to disprove each, keeping only confidence 8 or higher) checked:
+**Gate-0 merge (16 December 2026): none.** The merge from #42 and the wording here change only Markdown (Satochip's answers, the stopped upgrade plan, the beneficiary shape moving to P2WSH); a security review of that diff found nothing in scope. No code changed.
+
+**The crate (earlier):** **Findings: none.** A security review of the diff (the `/security-review` method: a finding pass, then trying to disprove each, keeping only confidence 8 or higher) checked:
 - **What the card can be made to sign:** the wallet's shape, every coin's key, script and sighash type, the card's key against DEVICE's, test-network paths only, and the signatures (low-S, against DEVICE's key, kept only once every coin is signed).
 - **Amounts and fees:** the card path runs the same `check_inputs` as key signing, before approval.
 - **CLI flags:** no combination skips the approval.
