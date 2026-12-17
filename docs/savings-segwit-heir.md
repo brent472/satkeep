@@ -61,7 +61,7 @@ Checked with rust-miniscript 12.3.7 on fresh test keys at heir delays of 10, 61,
 | Largest witness to satisfy (`max_weight_to_satisfy`) | 283 WU at delay 10, 286 at 61,320 (allowing 73-byte signatures) |
 | **Standard:** Bitcoin Core accepts it | ✅ `testmempoolaccept`, then mined, on regtest, for 2 of 3 and for HEIR alone (Section 3) |
 
-**Why the heir path can't be bent into something else.** HEIR's witness gives `CHECKMULTISIG` empty signatures, so it fails without failing the script. A non-empty wrong signature would fail the whole script (`NULLFAIL`), so nobody can alter that witness. The miniscript analysis above says the same: no third party can change a valid witness into another valid one.
+**Why the heir path can't be bent into something else.** HEIR's witness gives `CHECKMULTISIG` empty signatures, so it fails without failing the script, and the heir check runs. Nodes refuse to relay a version with non-empty wrong signatures there (`NULLFAIL`, a standardness rule, not consensus). A miner could still mine such a version, but it changes only the witness (the wtxid): never the txid, the outputs, or where the coins go. In miniscript's terms the script is non-malleable: a third party can't turn a valid witness into another one that relays.
 
 It stays well inside P2WSH's standardness limits: a 138-byte script against 3,600, at most 6 witness items against 100, and signatures under 80 bytes.
 
