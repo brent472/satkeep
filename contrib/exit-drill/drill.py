@@ -8,7 +8,9 @@ regtest node:
 
 Savings comes in two shapes, and the drill covers both, with the same keys:
 
-A. Savings with a beneficiary: 2 of 3, plus HEIR alone after the heir delay.
+A. Savings with a beneficiary: 2 of 3, plus HEIR alone after the heir delay,
+   in P2WSH since brief 3.43:
+   wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(N)))).
   1. Liana imports the descriptor and shows the same addresses as Satkeep
      and Bitcoin Core.
   2. Liana spends with 2 of 3 keys, and with HEIR alone after its delay,
@@ -18,6 +20,8 @@ A. Savings with a beneficiary: 2 of 3, plus HEIR alone after the heir delay.
   3. Bitcoin Core alone does the same spends, the node refuses the heir
      spend one block early, and DEVICE alone is refused at any age (there
      is no card-only path).
+  Sparrow's descriptor parser refuses this shape (Sparrow reads only
+  (sorted)multi after wsh()), which is why the route for it is Liana.
 B. Savings with no beneficiary yet: plain 2 of 3 in the standard P2WSH
    format, wsh(sortedmulti(2, PHONE, DEVICE, HELPER)). (Liana can't take it:
    "A Liana policy requires at least one recovery path.")
@@ -297,16 +301,18 @@ def mined_in_tip(txid):
 
 
 def describe_spend(txid):
-    """The input's sequence and witness size: a 2-of-3 spend has 3 signature
-    slots plus script and control block (5 items) and no delay; a delayed
-    spend has 1 signature (3 items) and its delay as the sequence."""
+    """The input's sequence and witness size. P2WSH, both shapes: a 2-of-3
+    spend has CHECKMULTISIG's empty item, 2 signatures and the script
+    (4 items) and no delay; the heir spend has HEIR's signature and key,
+    3 empty items that fail the 2 of 3 without failing the script, and the
+    script (6 items), with its delay as the sequence."""
     tx = cli_json("getrawtransaction", txid, "true", cli("getbestblockhash"))
     vin = tx["vin"][0]
     return vin["sequence"], len(vin["txinwitness"])
 
 
 def signature_count(psbt):
-    """Taproot script-path signatures, plus P2WSH ones."""
+    """P2WSH signatures, plus Taproot script-path ones (the unused shape)."""
     decoded = cli_json("decodepsbt", psbt)
     return sum(len(i.get("taproot_script_path_sigs", [])) + len(i.get("partial_signatures", {})) for i in decoded["inputs"])
 
@@ -542,6 +548,9 @@ def main():
         wait_for_liana_sync()
         print(f"Liana {liana('getinfo')['version']} running on the exported descriptor")
         check("A. Liana v15.0 imports the descriptor with a beneficiary from `satkeep export`", True)
+        check("A. The export is P2WSH, wsh(or_d(multi(2, …), and_v(v:pkh(HEIR), older(N))))",
+              descriptor.startswith("wsh(or_d(multi(2,") and f"older({HEIR_DELAY}))))#" in descriptor)
+        check("A. Sparrow's descriptor parser refuses it, so its route is Liana", not sparrow_reads(descriptor))
 
         listed = liana("listaddresses", 0, 5)["addresses"]
         liana_receive = [a["receive"] for a in listed]
@@ -573,7 +582,7 @@ def main():
         wait_for_liana_sync()
         sequence, witness = describe_spend(txid)
         check("A. Liana spends with 2 of 3 keys (PHONE + HELPER, signed by Liana's HotSigner)",
-              mined_in_tip(txid) and witness == 5 and sequence >= 0xFFFFFFFD, f"txid {txid}")
+              mined_in_tip(txid) and witness == 4 and sequence >= 0xFFFFFFFD, f"txid {txid}")
         funded_at = height()
         decoded = cli_json("getrawtransaction", txid, "true", cli("getbestblockhash"))
         outpoint = {label: f"{txid}:{next(o['n'] for o in decoded['vout'] if o['scriptPubKey'].get('address') == address)}"
@@ -587,7 +596,7 @@ def main():
         mine(1, burn)
         sequence, witness = describe_spend(txid)
         check("A. Bitcoin Core alone spends with 2 of 3 keys (PHONE + DEVICE)",
-              mined_in_tip(txid) and witness == 5 and sequence >= 0xFFFFFFFD, f"txid {txid}")
+              mined_in_tip(txid) and witness == 4 and sequence >= 0xFFFFFFFD, f"txid {txid}")
 
         # --- The heir path: refused one block early, then accepted -------------
         def age():
@@ -624,9 +633,9 @@ def main():
         mine(1, burn)
         wait_for_liana_sync()
         check(f"A. Liana spends with HEIR alone at exactly {delay} confirmations (signed by Liana's HotSigner)",
-              mined_in_tip(liana_txid) and describe_spend(liana_txid) == (delay, 3), f"txid {liana_txid}")
+              mined_in_tip(liana_txid) and describe_spend(liana_txid) == (delay, 6), f"txid {liana_txid}")
         check(f"A. Bitcoin Core alone spends with HEIR alone at exactly {delay} confirmations",
-              bool(core_txid) and mined_in_tip(core_txid) and describe_spend(core_txid) == (delay, 3),
+              bool(core_txid) and mined_in_tip(core_txid) and describe_spend(core_txid) == (delay, 6),
               f"txid {core_txid}" if core_txid else f'"{reason}"')
 
         # --- DEVICE alone, past every delay: no path takes it --------------------
@@ -737,7 +746,7 @@ def main():
         wait_for_liana_sync()
         check(f"C. On the heir's route, Liana spends with HEIR alone at exactly {HEIR_DELAY} confirmations "
               "(signed by Liana's HotSigner)",
-              height() - born == HEIR_DELAY and mined_in_tip(claim) and describe_spend(claim) == (HEIR_DELAY, 3),
+              height() - born == HEIR_DELAY and mined_in_tip(claim) and describe_spend(claim) == (HEIR_DELAY, 6),
               f"txid {claim}")
     except BaseException:
         diagnostics()
