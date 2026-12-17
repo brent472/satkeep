@@ -27,6 +27,9 @@ jobs:
         target: [psbt, config, holder_key, backup_file, kit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The fuzz targets link the CLI: hidapi (a Ledger) builds against
+      # libudev, and pcsc (a Satochip card) links against pcsclite.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libudev-dev libpcsclite-dev
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
       - name: Fuzz

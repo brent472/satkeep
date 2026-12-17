@@ -90,6 +90,7 @@ The exact descriptors, and the tests for every path, are in [`crates/satkeep-sav
 | [`crates/satkeep-savings`](crates/satkeep-savings/README.md) | Savings wallet rules, their regtest tests, and every assumption behind them |
 | [`crates/satkeep-cli`](crates/satkeep-cli/README.md) | `satkeep`, a developer command-line tool for Savings on test networks |
 | [`crates/satkeep-ledger`](crates/satkeep-ledger/README.md) | A Ledger as DEVICE (step 1: approving Savings payments): its key, registering the wallet, signing. Tested against Ledger's emulator; [`docs/ledger-signet.md`](docs/ledger-signet.md) for a real Ledger on signet |
+| [`crates/satkeep-satochip`](crates/satkeep-satochip/README.md) | A Satochip card as DEVICE, over a USB card reader (plain Savings only, for now): its key and ECDSA signing, with Satochip's secure channel ported from its Python client. Tested against a simulated card on regtest; hardware steps for a real test card in its README. Also step 1's findings on the cards, and the probe |
 | [`docs/design.md`](docs/design.md) | Design references: the brand sheet (the visual master), screens, type and color |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules for anyone (or any AI assistant) working in this repo |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability (privately, through GitHub) |
