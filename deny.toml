@@ -51,10 +51,6 @@ ignore = [
     { id = "RUSTSEC-2026-0649", reason = "serde_json < 1.0.157; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
     { id = "RUSTSEC-2026-0650", reason = "serde_json < 1.0.157; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
     { id = "RUSTSEC-2026-0659", reason = "serde_json < 1.0.156; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
-    # Yanked, not an advisory: every pin-project-lite release before 0.2.19
-    # (2026-12-02) has been yanked. 0.2.19 is under 14 days old, so 0.2.17
-    # stays until 2026-12-16; then move to 0.2.19 and remove this entry.
-    { crate = "pin-project-lite@0.2.17", reason = "every release before 0.2.19 is yanked; 0.2.19 is under 14 days old; move to 0.2.19 on 2026-12-16" },
 ]
 
 [bans]
