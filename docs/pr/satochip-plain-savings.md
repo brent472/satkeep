@@ -2,6 +2,14 @@
 
 **Based on `main`** now that #42 (the findings) is merged. `main` is merged in, including #46 and #47, which make Savings with a beneficiary P2WSH.
 
+### CodeQL: the secure channel's IV is built with no constant in it
+
+CodeQL's first run on this PR (it runs only against `main`) flagged two places as "Hard-coded cryptographic value … used as an initialization vector": `channel.rs` `wrap_with` and `card_side::seal`. Both started from `let mut iv = [0u8; 16]`, which was overwritten with 12 random bytes and the 4-byte counter before use. That makes them false positives, but they're fixed rather than dismissed:
+- **A helper, `iv(random, counter)`,** builds the IV straight from those 16 bytes with `std::array::from_fn`, with no array filled in first. Both places use it. The bytes on the wire are unchanged, and the pysatochip vector tests still pass.
+- **New tests:**
+  - `the_same_command_twice_gets_two_different_ivs`: wrapping one command twice gives different first 12 bytes, and the counter goes up by 2 (and is odd).
+  - `the_iv_is_the_random_bytes_then_the_counter`: the layout.
+
 ### Fixed for #47: the card refuses Savings with a beneficiary by its rules
 
 #47 makes Savings with a beneficiary P2WSH too. `check_policy` used to tell the two shapes apart by descriptor type (`Descriptor::Wsh(_) => Ok(())`), so after #47 the card would have signed for a wallet with a beneficiary. This PR passed alone but would have failed together with #47.
@@ -82,6 +90,14 @@ Brent ran "On the test card" on `2f2817b2`, on regtest. Everything passed, and i
 - **pay2:** a wrong PIN was refused with "4 tries left" and nothing signed; then the right PIN signed.
 
 ### Security review
+
+**The IV change for CodeQL (17 December 2026): none.** An independent review of the `channel.rs` diff (the `/security-review` method, keeping only confidence 8 or higher) found:
+- **The bytes on the wire are unchanged:** the 12 random bytes, then the counter, big-endian. The pysatochip vectors still pass.
+- **The counter:** it's read before it's incremented in both places, and the overflow check is intact. Host counters are odd and the card's even, so no IV repeats in a session.
+- **Every IV byte** comes from the random bytes or the counter, and the indexing can't go out of bounds.
+- **Nothing new is logged or exposed.**
+- **The new test can't flake:** it would fail only if two 12-byte random values collided, about 1 in 2^96.
+- **Not in this diff:** `random()` still zero-fills its buffer before `getrandom` fills it. That's no weakness, since a failed `getrandom` returns an error and never the zeros.
 
 **The fix for #47 (17 December 2026): none.** An independent review (the `/security-review` method, with its own pass to disprove each candidate, keeping only confidence 8 or higher) read the fix commit, the whole of `satkeep-satochip/src/lib.rs` and the CLI's card call sites. It dismissed:
 - **`has_heir()` false with a HEIR:** the policy's only constructor refuses a HEIR key without a heir delay and the other way round.

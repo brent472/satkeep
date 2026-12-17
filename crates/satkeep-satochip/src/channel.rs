@@ -89,9 +89,7 @@ impl Channel {
     }
 
     fn wrap_with(&mut self, apdu: &[u8], random: [u8; 12]) -> Result<Vec<u8>, Error> {
-        let mut iv = [0u8; BLOCK];
-        iv[..12].copy_from_slice(&random);
-        iv[12..].copy_from_slice(&self.counter.to_be_bytes());
+        let iv = iv(&random, self.counter);
         // The host's counters are odd and the card's even, so the two never
         // share an IV in one session.
         self.counter = self.counter.checked_add(2).ok_or(Error::BadAnswer("the secure channel ran out of IVs"))?;
@@ -144,6 +142,14 @@ fn hmac_sha1(key: &[u8], message: &[u8]) -> Zeroizing<[u8; 20]> {
     let mut engine = hmac::HmacEngine::<sha1::Hash>::new(key);
     engine.input(message);
     Zeroizing::new(hmac::Hmac::<sha1::Hash>::from_engine(engine).to_byte_array())
+}
+
+/// A message's IV: 12 random bytes, then the 4-byte counter, big-endian.
+/// Built straight from those, with no array filled in first, so no constant
+/// ever reaches the cipher as an IV (and code scanners can see that).
+fn iv(random: &[u8; 12], counter: u32) -> [u8; BLOCK] {
+    let counter = counter.to_be_bytes();
+    std::array::from_fn(|i| if i < 12 { random[i] } else { counter[i - 12] })
 }
 
 /// `N` bytes from the operating system's random number generator.
@@ -218,9 +224,7 @@ pub(crate) mod card_side {
 
         /// An answer, encrypted for the host.
         pub(crate) fn seal(&mut self, answer: &[u8]) -> Vec<u8> {
-            let mut iv = [0u8; BLOCK];
-            iv[..12].copy_from_slice(&random::<12>().expect("random bytes"));
-            iv[12..].copy_from_slice(&self.counter.to_be_bytes());
+            let iv = iv(&random::<12>().expect("random bytes"), self.counter);
             self.counter += 2;
             let enc_key: &[u8; 16] = &self.enc_key;
             let ciphertext =
@@ -264,6 +268,28 @@ mod tests {
             assert_eq!(&wrapped[..5], &[CLA, INS_PROCESS, 0, 0, (wrapped.len() - 5) as u8]);
             assert_eq!(&wrapped[5..], &bytes(expected)[..]);
         }
+    }
+
+    #[test]
+    fn the_same_command_twice_gets_two_different_ivs() {
+        let mut channel = channel();
+        let first = channel.wrap(&bytes(PLAIN_APDU)).unwrap();
+        let second = channel.wrap(&bytes(PLAIN_APDU)).unwrap();
+        // After the 5-byte header: 12 random bytes, then the counter.
+        let (random_1, counter_1) = (&first[5..17], u32::from_be_bytes(first[17..21].try_into().unwrap()));
+        let (random_2, counter_2) = (&second[5..17], u32::from_be_bytes(second[17..21].try_into().unwrap()));
+        assert_ne!(random_1, random_2, "the random part of the IV repeated");
+        assert_eq!(counter_2, counter_1 + 2, "the counter steps by two");
+        assert_eq!(counter_1 % 2, 1, "the host's counters are odd");
+        assert_ne!(first, second, "the same command encrypted the same way twice");
+    }
+
+    #[test]
+    fn the_iv_is_the_random_bytes_then_the_counter() {
+        let random: [u8; 12] = std::array::from_fn(|i| i as u8 + 1);
+        let iv = iv(&random, 0x0102_0304);
+        assert_eq!(&iv[..12], &random);
+        assert_eq!(&iv[12..], &[1, 2, 3, 4]);
     }
 
     #[test]
