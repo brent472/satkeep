@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Holder, Node, Path, Savings};
-use satkeep_savings::Delays;
+use satkeep_savings::{Delays, HeirShape};
 use satkeep_savings::bitcoin::Amount;
 
 fn with_heir() -> Delays {
@@ -32,11 +32,10 @@ fn spends(savings: &mut Savings, node: &Node, path: Path, holders: &[Holder]) {
 const PAIRS: [[Holder; 2]; 3] =
     [[Holder::Phone, Holder::Device], [Holder::Phone, Holder::Helper], [Holder::Device, Holder::Helper]];
 
-#[test]
-fn any_two_of_three_can_spend_with_a_beneficiary() {
+fn any_two_of_three_can_spend_with_a_beneficiary(shape: HeirShape) {
     let node = Node::start();
     for pair in PAIRS {
-        let mut savings = Savings::new(with_heir());
+        let mut savings = Savings::new_in(shape, with_heir());
         savings.fund(&node, one_btc());
         spends(&mut savings, &node, Path::TwoOfThree, &pair);
     }
@@ -52,11 +51,15 @@ fn any_two_of_three_can_spend_without_a_beneficiary() {
     }
 }
 
-#[test]
-fn heir_alone_can_spend_once_its_delay_has_passed() {
+fn heir_alone_can_spend_once_its_delay_has_passed(shape: HeirShape) {
     let node = Node::start();
-    let mut savings = Savings::new(with_heir());
+    let mut savings = Savings::new_in(shape, with_heir());
     let funded_at = savings.fund(&node, one_btc());
     savings.age_to(&node, funded_at, savings.heir_delay());
     spends(&mut savings, &node, Path::Heir, &[Holder::Heir]);
 }
+
+in_both_shapes!(
+    any_two_of_three_can_spend_with_a_beneficiary,
+    heir_alone_can_spend_once_its_delay_has_passed,
+);

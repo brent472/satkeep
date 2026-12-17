@@ -23,4 +23,4 @@ pub use delays::{DEFAULT_HEIR_DELAY, DEFAULT_MIN_HEIR_DELAY, Delays};
 pub use error::Error;
 pub use holder::{HolderKey, PHRASE_WORDS, contains_recovery_phrase};
 pub use keys::{Role, SavingsKeys};
-pub use policy::{NUMS_POINT, SavingsPolicy, unspendable_internal_key};
+pub use policy::{HeirShape, NUMS_POINT, SavingsPolicy, unspendable_internal_key};

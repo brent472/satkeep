@@ -17,6 +17,8 @@ pub enum Error {
     DuplicateKey(Role, Role),
     #[error("Satkeep only runs on test networks for now; mainnet is refused")]
     Mainnet,
+    #[error("plain Savings has no Taproot version; only Savings with a beneficiary does")]
+    TaprootNeedsHeir,
     #[error("couldn't build the unspendable internal key from these keys")]
     InternalKey,
     #[error("input {input} needs {needed} confirmations before it can be spent this way, and has {has}")]

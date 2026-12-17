@@ -101,10 +101,10 @@ impl HolderKey {
             .expect("a well-formed descriptor key")
     }
 
-    /// Adds this holder's signatures to `psbt` wherever it has a key: every
-    /// script leaf of a Taproot Savings coin, or the multisig script of a
-    /// P2WSH one (Savings with no beneficiary). Returns how many signatures
-    /// were added.
+    /// Adds this holder's signatures to `psbt` wherever it has a key: the
+    /// witness script of a P2WSH Savings coin, with ECDSA, or every script
+    /// leaf of a Taproot one (the unused Taproot shape), with Schnorr.
+    /// Returns how many signatures were added.
     pub fn sign(&self, psbt: &mut Psbt) -> Result<usize, Error> {
         let before = signature_count(psbt);
         let secp = Secp256k1::new();

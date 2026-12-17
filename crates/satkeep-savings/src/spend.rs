@@ -3,7 +3,7 @@
 //! When BDK finalizes, miniscript combines BDK's height check with the
 //! PSBT's own sequence check using OR, which goes wrong both ways:
 //!
-//! - A sequence that matches a leaf's delay is enough, however young the
+//! - A sequence that matches a path's delay is enough, however young the
 //!   coin (the network rejects it: `non-BIP68-final`).
 //! - The coin's age is enough, even when the sequence carries no delay
 //!   (the network rejects it: CSV fails).
@@ -11,7 +11,7 @@
 //! Funds are never at risk, because the network enforces both, but Satkeep
 //! would hand the user a transaction that can't confirm. So [`build_spend`]
 //! and [`finalize`] run [`check_delays`] (sequence against coin age), and
-//! [`finalize`] uses miniscript's PSBT-only finalizer (leaf against
+//! [`finalize`] uses miniscript's PSBT-only finalizer (path against
 //! sequence). Together they match the network's rule.
 
 use bdk_wallet::coin_selection::DefaultCoinSelectionAlgorithm;
@@ -119,14 +119,14 @@ fn build(
 /// must hash to the input's txid and hold that same output, and a P2WSH
 /// `witness_script` must hash to the coin's script.
 ///
-/// This matters most for P2WSH coins (Savings with no beneficiary): a SegWit
-/// v0 signature commits only to the amount of the input it signs. A PSBT
+/// This matters for P2WSH coins, every Savings coin since brief 3.43: a
+/// SegWit v0 signature commits only to the amount of the input it signs. A PSBT
 /// that understates another input's amount would show a fee far smaller
 /// than the real one, and two such approvals, each covering a different
 /// input, could be combined into a transaction that burns the difference as
 /// fee. With every amount checked against the wallet, the fee shown is the
-/// fee paid. (A Taproot signature commits to every input's amount, so there
-/// a lie only makes the signatures invalid.)
+/// fee paid. (A Taproot signature commits to every input's amount, so for
+/// the unused Taproot shape a lie only makes the signatures invalid.)
 pub fn check_inputs(wallet: &Wallet, psbt: &Psbt) -> Result<(), Error> {
     if psbt.inputs.len() != psbt.unsigned_tx.input.len() {
         return Err(Error::InputMismatch { input: psbt.inputs.len().min(psbt.unsigned_tx.input.len()) });

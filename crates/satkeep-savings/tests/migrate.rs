@@ -10,10 +10,10 @@ use common::{FEE_RATE, HEIR_DELAY_RULES, Holder, MIN_HEIR_DELAY, Node, Path, Sav
 use bdk_wallet::descriptor::policy::Condition;
 use satkeep_savings::bitcoin::{Amount, FeeRate};
 use satkeep_savings::bitcoin::psbt::Psbt;
-use satkeep_savings::migrate::{build_move, check_move, destination, is_move, pays_to, wallet_with_heir};
+use satkeep_savings::migrate::{build_move, check_move, destination, is_move, pays_to, wallet_with_heir, wallet_with_heir_in};
 use satkeep_savings::checkin::HeirDelayRules;
 use satkeep_savings::spend::FeeCeiling;
-use satkeep_savings::{DEFAULT_MIN_HEIR_DELAY, Delays, Error, Role};
+use satkeep_savings::{DEFAULT_MIN_HEIR_DELAY, Delays, Error, HeirShape, Role};
 
 const HEIR_DELAY: u16 = 20;
 
@@ -23,8 +23,8 @@ fn btc(n: f64) -> Amount {
 
 /// Plain Savings with two confirmed coins, and the wallet that adding the
 /// beneficiary moves it to: what the signers' settings say.
-fn plain_and_target(node: &Node) -> (Savings, Savings) {
-    let mut plain = Savings::new(Delays::none());
+fn plain_and_target(shape: HeirShape, node: &Node) -> (Savings, Savings) {
+    let mut plain = Savings::new_in(shape, Delays::none());
     plain.fund(node, btc(1.0));
     plain.fund(node, btc(0.5));
     let target = plain.with_heir_added(HEIR_DELAY);
@@ -40,10 +40,9 @@ fn check(plain: &Savings, target: &Savings, psbt: &Psbt) -> Result<(), Error> {
     check_move(&plain.wallet, psbt, &plain.policy, &target.policy, HEIR_DELAY_RULES, FeeCeiling::DEFAULT)
 }
 
-#[test]
-fn adding_a_beneficiary_moves_everything_in_one_transaction_and_the_heir_path_then_works() {
+fn adding_a_beneficiary_moves_everything_in_one_transaction_and_the_heir_path_then_works(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, mut target) = plain_and_target(&node);
+    let (mut plain, mut target) = plain_and_target(shape, &node);
     let mut psbt = prepare(&mut plain, &target);
     assert!(is_move(&psbt) && pays_to(&psbt, &target.policy));
     check(&plain, &target, &psbt).unwrap();
@@ -69,10 +68,9 @@ fn adding_a_beneficiary_moves_everything_in_one_transaction_and_the_heir_path_th
     assert_eq!(node.accepts(&target.finalize(&heir).unwrap()), Ok(()));
 }
 
-#[test]
-fn a_move_needs_two_of_three_keys() {
+fn a_move_needs_two_of_three_keys(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     for holder in [Holder::Phone, Holder::Device, Holder::Helper, Holder::Heir] {
         let mut psbt = prepare(&mut plain, &target);
         plain.sign(&mut psbt, &[holder]);
@@ -80,14 +78,13 @@ fn a_move_needs_two_of_three_keys() {
     }
 }
 
-#[test]
-fn a_move_to_a_wallet_with_a_different_heir_key_is_refused() {
+fn a_move_to_a_wallet_with_a_different_heir_key_is_refused(shape: HeirShape) {
     // Whoever prepares the move builds a complete, consistent move to a
     // wallet whose HEIR they hold. The signers check it against their own
     // settings, so it's refused, whether the PSBT owns up to the other HEIR
     // or claims the right one.
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let theirs = plain.with_stranger_as_heir(HEIR_DELAY);
     assert_ne!(destination(&theirs.policy), destination(&target.policy));
     let dishonest = prepare(&mut plain, &theirs);
@@ -99,11 +96,10 @@ fn a_move_to_a_wallet_with_a_different_heir_key_is_refused() {
     assert!(matches!(check(&plain, &target, &disguised), Err(Error::MoveShape)));
 }
 
-#[test]
-fn a_move_to_a_wallet_with_a_shorter_heir_delay_is_refused() {
+fn a_move_to_a_wallet_with_a_shorter_heir_delay_is_refused(shape: HeirShape) {
     // The same HEIR, but a shorter wait before HEIR alone can spend.
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let shorter = plain.with_heir_added(HEIR_DELAY - 5);
     let dishonest = prepare(&mut plain, &shorter);
     assert!(matches!(check(&plain, &target, &dishonest), Err(Error::MoveNotAsSetUp)));
@@ -113,10 +109,9 @@ fn a_move_to_a_wallet_with_a_shorter_heir_delay_is_refused() {
     assert!(matches!(check(&plain, &target, &disguised), Err(Error::MoveShape)));
 }
 
-#[test]
-fn a_move_with_one_extra_output_is_refused() {
+fn a_move_with_one_extra_output_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let good = prepare(&mut plain, &target);
 
     // To someone else.
@@ -137,10 +132,9 @@ fn a_move_with_one_extra_output_is_refused() {
     assert!(check(&plain, &target, &good).is_ok());
 }
 
-#[test]
-fn a_move_that_pays_anywhere_else_is_refused() {
+fn a_move_that_pays_anywhere_else_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let good = prepare(&mut plain, &target);
 
     // The output swapped for someone else's address.
@@ -165,17 +159,16 @@ fn a_move_that_pays_anywhere_else_is_refused() {
     assert!(check(&plain, &target, &good).is_ok());
 }
 
-#[test]
-fn an_heir_delay_below_the_minimum_is_refused() {
+fn an_heir_delay_below_the_minimum_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, _) = plain_and_target(&node);
+    let (mut plain, _) = plain_and_target(shape, &node);
     let heir = plain.with_heir_added(HEIR_DELAY).policy.keys().get(Role::Heir).unwrap().clone();
     let too_short = |delay| Delays::with_heir(delay).unwrap();
 
     // In the settings the signers rebuild the new wallet from.
-    let built = wallet_with_heir(&plain.policy, heir.clone(), too_short(MIN_HEIR_DELAY - 1), HEIR_DELAY_RULES);
+    let built = wallet_with_heir_in(shape, &plain.policy, heir.clone(), too_short(MIN_HEIR_DELAY - 1), HEIR_DELAY_RULES);
     assert!(matches!(built, Err(Error::HeirDelayTooShort { heir: 9, minimum: 10 })), "{:?}", built.err());
-    assert!(wallet_with_heir(&plain.policy, heir.clone(), too_short(MIN_HEIR_DELAY), HEIR_DELAY_RULES).is_ok());
+    assert!(wallet_with_heir_in(shape, &plain.policy, heir.clone(), too_short(MIN_HEIR_DELAY), HEIR_DELAY_RULES).is_ok());
 
     // In building and checking a move to such a wallet.
     let short = plain.with_heir_added(MIN_HEIR_DELAY - 1);
@@ -186,28 +179,27 @@ fn an_heir_delay_below_the_minimum_is_refused() {
     assert!(matches!(checked, Err(Error::HeirDelayTooShort { .. })), "{checked:?}");
 
     // With the placeholder minimum, a 20-block delay is far too short.
-    let built = wallet_with_heir(&plain.policy, heir, too_short(HEIR_DELAY), HeirDelayRules::DEFAULT);
+    let built = wallet_with_heir_in(shape, &plain.policy, heir, too_short(HEIR_DELAY), HeirDelayRules::DEFAULT);
     assert!(matches!(built, Err(Error::HeirDelayTooShort { heir: 20, minimum: 26_280 })), "{:?}", built.err());
 }
 
-#[test]
-fn an_heir_delay_the_check_ins_cant_beat_is_refused() {
+fn an_heir_delay_the_check_ins_cant_beat_is_refused(shape: HeirShape) {
     // Check-ins every 15 blocks with a 5-block margin need an heir delay of
     // at least 20, whatever the minimum says.
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let rules = HeirDelayRules { min_heir_delay: MIN_HEIR_DELAY, checkin_interval: Some(15), checkin_margin: 5 };
     let heir = target.policy.keys().get(Role::Heir).unwrap().clone();
     let delay = |blocks| Delays::with_heir(blocks).unwrap();
 
     // In the settings the signers rebuild the new wallet from.
-    let built = wallet_with_heir(&plain.policy, heir.clone(), delay(HEIR_DELAY - 1), rules);
+    let built = wallet_with_heir_in(shape, &plain.policy, heir.clone(), delay(HEIR_DELAY - 1), rules);
     assert!(
         matches!(built, Err(Error::CheckinTooLate { interval: 15, margin: 5, heir: 19 })),
         "{:?}",
         built.err()
     );
-    assert!(wallet_with_heir(&plain.policy, heir, delay(HEIR_DELAY), rules).is_ok());
+    assert!(wallet_with_heir_in(shape, &plain.policy, heir, delay(HEIR_DELAY), rules).is_ok());
 
     // In building and checking a move to such a wallet.
     let short = plain.with_heir_added(HEIR_DELAY - 1);
@@ -222,27 +214,26 @@ fn an_heir_delay_the_check_ins_cant_beat_is_refused() {
     // left to the default, the interval fits itself (31,240 blocks).
     let heir = target.policy.keys().get(Role::Heir).unwrap().clone();
     let yearly = HeirDelayRules { checkin_interval: Some(52_560), ..HeirDelayRules::DEFAULT };
-    let built = wallet_with_heir(&plain.policy, heir.clone(), delay(40_000), yearly);
+    let built = wallet_with_heir_in(shape, &plain.policy, heir.clone(), delay(40_000), yearly);
     assert!(
         matches!(built, Err(Error::CheckinTooLate { interval: 52_560, margin: 8_760, heir: 40_000 })),
         "{:?}",
         built.err()
     );
-    assert!(wallet_with_heir(&plain.policy, heir, delay(40_000), HeirDelayRules::DEFAULT).is_ok());
+    assert!(wallet_with_heir_in(shape, &plain.policy, heir, delay(40_000), HeirDelayRules::DEFAULT).is_ok());
 }
 
-#[test]
-fn a_move_to_the_minimum_heir_delay_gets_check_ins_that_fit() {
+fn a_move_to_the_minimum_heir_delay_gets_check_ins_that_fit(shape: HeirShape) {
     // Brief 3.27: with no interval chosen, a 26,280-block heir delay gets a
     // check-in every 17,520 blocks instead of being refused, in the
     // settings and in building and checking the move.
     let node = Node::start();
-    let (mut plain, _) = plain_and_target(&node);
+    let (mut plain, _) = plain_and_target(shape, &node);
     let short = plain.with_heir_added(DEFAULT_MIN_HEIR_DELAY);
     let heir = short.policy.keys().get(Role::Heir).unwrap().clone();
     let delays = Delays::with_heir(DEFAULT_MIN_HEIR_DELAY).unwrap();
     assert_eq!(HeirDelayRules::DEFAULT.check(delays).unwrap().interval(), 17_520);
-    let to = wallet_with_heir(&plain.policy, heir, delays, HeirDelayRules::DEFAULT).unwrap();
+    let to = wallet_with_heir_in(shape, &plain.policy, heir, delays, HeirDelayRules::DEFAULT).unwrap();
     assert_eq!(to.descriptor(), short.policy.descriptor());
     let psbt = build_move(&mut plain.wallet, &plain.policy, &short.policy, HeirDelayRules::DEFAULT, FEE_RATE, FeeCeiling::DEFAULT).unwrap();
     check_move(&plain.wallet, &psbt, &plain.policy, &short.policy, HeirDelayRules::DEFAULT, FeeCeiling::DEFAULT).unwrap();
@@ -252,13 +243,12 @@ fn a_move_to_the_minimum_heir_delay_gets_check_ins_that_fit() {
     assert!(matches!(checked, Err(Error::CheckinTooLate { .. })), "{checked:?}");
 }
 
-#[test]
-fn a_move_must_keep_phone_device_and_helper() {
+fn a_move_must_keep_phone_device_and_helper(shape: HeirShape) {
     // A wallet with a beneficiary but different keys isn't where Savings
     // goes when a beneficiary is added, even if the settings say so.
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
-    let someone_else = Savings::new(Delays::with_heir(HEIR_DELAY).unwrap());
+    let (mut plain, target) = plain_and_target(shape, &node);
+    let someone_else = Savings::new_in(shape, Delays::with_heir(HEIR_DELAY).unwrap());
     let built = build_move(&mut plain.wallet, &plain.policy, &someone_else.policy, HEIR_DELAY_RULES, FEE_RATE, FeeCeiling::DEFAULT);
     assert!(matches!(built, Err(Error::MoveToWrongWallet)), "{:?}", built.err());
     let good = prepare(&mut plain, &target);
@@ -269,10 +259,9 @@ fn a_move_must_keep_phone_device_and_helper() {
     assert!(same.is_err());
 }
 
-#[test]
-fn a_move_that_leaves_out_a_confirmed_coin_is_refused() {
+fn a_move_that_leaves_out_a_confirmed_coin_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let good = prepare(&mut plain, &target);
     let coins: Vec<_> = plain.wallet.list_unspent().map(|u| u.outpoint).collect();
     let mut builder = plain.wallet.build_tx();
@@ -291,12 +280,11 @@ fn a_move_that_leaves_out_a_confirmed_coin_is_refused() {
     ));
 }
 
-#[test]
-fn changing_the_beneficiary_is_another_move() {
+fn changing_the_beneficiary_is_another_move(shape: HeirShape) {
     // From a wallet with a beneficiary to one with a different heir delay
     // (or HEIR): the same one-transaction move, still 2 of 3.
     let node = Node::start();
-    let mut first = Savings::new(Delays::with_heir(HEIR_DELAY).unwrap());
+    let mut first = Savings::new_in(shape, Delays::with_heir(HEIR_DELAY).unwrap());
     first.fund(&node, btc(1.0));
     let mut next = first.with_heir_added(HEIR_DELAY + 10);
     let mut psbt = build_move(&mut first.wallet, &first.policy, &next.policy, HEIR_DELAY_RULES, FEE_RATE, FeeCeiling::DEFAULT).unwrap();
@@ -307,10 +295,9 @@ fn changing_the_beneficiary_is_another_move() {
     assert!(next.wallet.balance().total() > Amount::ZERO);
 }
 
-#[test]
-fn nothing_confirmed_means_nothing_to_move() {
+fn nothing_confirmed_means_nothing_to_move(shape: HeirShape) {
     let node = Node::start();
-    let mut plain = Savings::new(Delays::none());
+    let mut plain = Savings::new_in(shape, Delays::none());
     let address = plain.wallet.reveal_next_address(bdk_wallet::KeychainKind::External).address;
     node.send_to(&address, btc(1.0)); // not mined
     plain.sync(&node);
@@ -319,10 +306,9 @@ fn nothing_confirmed_means_nothing_to_move() {
     assert!(matches!(built, Err(Error::MoveNoCoins)), "{:?}", built.err());
 }
 
-#[test]
-fn a_move_whose_fee_is_above_the_ceiling_is_refused() {
+fn a_move_whose_fee_is_above_the_ceiling_is_refused(shape: HeirShape) {
     let node = Node::start();
-    let (mut plain, target) = plain_and_target(&node);
+    let (mut plain, target) = plain_and_target(shape, &node);
     let typo = FeeRate::from_sat_per_vb_u32(5_000);
     let built = build_move(&mut plain.wallet, &plain.policy, &target.policy, HEIR_DELAY_RULES, typo, FeeCeiling::DEFAULT);
     assert!(matches!(built, Err(Error::FeeTooHigh { .. })), "{:?}", built.err());
@@ -341,3 +327,40 @@ fn a_move_whose_fee_is_above_the_ceiling_is_refused() {
     assert!(check_move(&plain.wallet, &edited, &plain.policy, &target.policy, HEIR_DELAY_RULES, generous).is_ok());
     assert!(check(&plain, &target, &good).is_ok());
 }
+
+#[test]
+fn a_move_goes_to_the_shape_the_settings_say() {
+    // Adding a beneficiary makes a P2WSH wallet. A move built to the Taproot
+    // wallet with the same keys and delay pays a different address, so a
+    // signer whose settings say P2WSH refuses it, at build and at check.
+    let node = Node::start();
+    let (mut plain, target) = plain_and_target(HeirShape::P2wsh, &node);
+    let heir = target.policy.keys().get(Role::Heir).unwrap().clone();
+    let delays = Delays::with_heir(HEIR_DELAY).unwrap();
+    let settings = wallet_with_heir(&plain.policy, heir.clone(), delays, HEIR_DELAY_RULES).unwrap();
+    assert_eq!(settings.heir_shape(), HeirShape::P2wsh);
+    assert_eq!(settings.descriptor(), target.policy.descriptor());
+
+    let taproot = wallet_with_heir_in(HeirShape::Taproot, &plain.policy, heir, delays, HEIR_DELAY_RULES).unwrap();
+    let psbt = build_move(&mut plain.wallet, &plain.policy, &taproot, HEIR_DELAY_RULES, FEE_RATE, FeeCeiling::DEFAULT).unwrap();
+    assert!(pays_to(&psbt, &taproot) && !pays_to(&psbt, &settings));
+    let checked = check(&plain, &target, &psbt);
+    assert!(checked.is_err(), "a move to the Taproot wallet passed the P2WSH settings' check");
+}
+
+in_both_shapes!(
+    adding_a_beneficiary_moves_everything_in_one_transaction_and_the_heir_path_then_works,
+    a_move_needs_two_of_three_keys,
+    a_move_to_a_wallet_with_a_different_heir_key_is_refused,
+    a_move_to_a_wallet_with_a_shorter_heir_delay_is_refused,
+    a_move_with_one_extra_output_is_refused,
+    a_move_that_pays_anywhere_else_is_refused,
+    an_heir_delay_below_the_minimum_is_refused,
+    an_heir_delay_the_check_ins_cant_beat_is_refused,
+    a_move_to_the_minimum_heir_delay_gets_check_ins_that_fit,
+    a_move_must_keep_phone_device_and_helper,
+    a_move_that_leaves_out_a_confirmed_coin_is_refused,
+    changing_the_beneficiary_is_another_move,
+    nothing_confirmed_means_nothing_to_move,
+    a_move_whose_fee_is_above_the_ceiling_is_refused,
+);
