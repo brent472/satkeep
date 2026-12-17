@@ -173,10 +173,10 @@ fn refuses_to_sign_a_payment_that_hides_a_coin_from_the_key() {
     assert_eq!(fs::read_to_string(&psbt).unwrap(), altered, "nothing was saved");
 }
 
-#[test]
-fn the_same_holds_for_taproot_savings() {
-    let node = Node::start();
-    let cli = Cli::new(&node);
+/// Savings with a beneficiary (P2WSH since brief 3.43) with two coins, and
+/// an unsigned payment spending both.
+fn beneficiary_two_coin_payment(node: &Node) -> (Cli<'_>, Holders, String) {
+    let cli = Cli::new(node);
     let holders = Holders::generate();
     cli.create(&holders, 20);
     for _ in 0..2 {
@@ -187,10 +187,28 @@ fn the_same_holds_for_taproot_savings() {
     }
     let psbt = cli.path("pay.psbt");
     cli.ok(&["send", "--to", &node.new_address().to_string(), "--amount", "1.5", "--out", &psbt]);
-    edit_psbt(&psbt, |p| p.inputs[1].tap_key_origins.clear());
+    (cli, holders, psbt)
+}
+
+#[test]
+fn the_same_holds_with_a_beneficiary() {
+    // A coin hidden from the key.
+    let node = Node::start();
+    let (cli, holders, psbt) = beneficiary_two_coin_payment(&node);
+    edit_psbt(&psbt, |p| p.inputs[1].bip32_derivation.clear());
     let args = ["sign", "--psbt", &psbt, "--yes", "--key-stdin"];
     let err = expect_failure(&args, cli.run_with_stdin(&args, &holders.phone.to_secret_string()));
     assert!(err.contains("couldn't sign every coin in this payment"), "{err}");
+
+    // A coin's amount understated. Taproot signatures covered every amount;
+    // P2WSH ones don't, so this check now protects Savings with a
+    // beneficiary too.
+    let (cli, holders, psbt) = beneficiary_two_coin_payment(&node);
+    let altered = edit_psbt(&psbt, |p| p.inputs[1].witness_utxo.as_mut().unwrap().value = Amount::from_sat(1_000));
+    let args = ["sign", "--psbt", &psbt, "--yes", "--key-stdin"];
+    let err = expect_failure(&args, cli.run_with_stdin(&args, &holders.phone.to_secret_string()));
+    assert!(err.contains("doesn't match the wallet's own record of that coin"), "{err}");
+    assert_eq!(fs::read_to_string(&psbt).unwrap(), altered, "nothing was signed");
 }
 
 #[test]

@@ -213,7 +213,7 @@ fn a_check_in_needs_two_of_three_even_when_the_heir_path_is_open() {
         let file = cli.path(&format!("{name}.psbt"));
         cli.ok(&["checkin", "--out", &file]);
         if name != "HEIR" {
-            cli.sign(&file, holder); // HEIR has no key in the 2-of-3 leaf
+            cli.sign(&file, holder); // HEIR has no key in the 2 of 3
         }
         let err = cli.fails(&["broadcast", "--psbt", &file]);
         assert!(err.contains("not enough keys have approved"), "{name} alone: {err}");
