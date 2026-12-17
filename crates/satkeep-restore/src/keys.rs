@@ -14,7 +14,8 @@ use anyhow::{Context, Result};
 use bitcoin::NetworkKind;
 use bitcoin::bip32::{DerivationPath, Fingerprint, Xpriv, Xpub};
 use bitcoin::secp256k1::Secp256k1;
-use miniscript::{ForEachKey, Miniscript, RelLockTime, Tap, Terminal};
+use miniscript::descriptor::WshInner;
+use miniscript::{ForEachKey, Miniscript, RelLockTime, ScriptContext, Terminal};
 use miniscript::descriptor::{Descriptor, DescriptorPublicKey, DescriptorSecretKey, DescriptorXKey, KeyMap};
 use satkeep_backup::bip39::Mnemonic;
 use satkeep_backup::zeroize::Zeroizing;
@@ -92,19 +93,26 @@ impl AccountKey {
         Ok(found)
     }
 
-    /// Where this key can spend `descriptor`'s coins alone: the one Taproot
-    /// leaf of the form `and_v(v:pk(KEY),older(N))`, with N in blocks. The
-    /// heir's route relies on this, not on the key merely appearing
-    /// somewhere: a changed setup could put HEIR in a 2-of-3 and someone
-    /// else's key behind the delay.
+    /// Where this key can spend `descriptor`'s coins alone: the one path of
+    /// the form `and_v(v:pkh(KEY),older(N))`, with N in blocks, that P2WSH
+    /// Savings `or_d`s after its 2 of 3; or, in a Taproot kit made before
+    /// brief 3.43, the one leaf `and_v(v:pk(KEY),older(N))`. The heir's route
+    /// relies on this, not on the key merely appearing somewhere: a changed
+    /// setup could put HEIR in a 2-of-3 and someone else's key behind the
+    /// delay.
     pub fn alone_after(&self, descriptor: &str) -> Result<Alone> {
-        let Descriptor::Tr(tr) = parse(descriptor)? else { return Ok(Alone::Nowhere) };
-        let mut found = Vec::new();
-        for (_, leaf) in tr.iter_scripts() {
-            if let Some(lock) = self.alone_in(leaf) {
-                found.push(lock);
-            }
-        }
+        let found: Vec<RelLockTime> = match parse(descriptor)? {
+            Descriptor::Tr(tr) => tr.iter_scripts().filter_map(|(_, leaf)| self.alone_in(leaf)).collect(),
+            Descriptor::Wsh(wsh) => match wsh.as_inner() {
+                // Only the branch `or_d` falls through to: the 2 of 3 comes first.
+                WshInner::Ms(ms) => match &ms.node {
+                    Terminal::OrD(_, delayed) => self.alone_in(delayed).into_iter().collect(),
+                    _ => Vec::new(),
+                },
+                WshInner::SortedMulti(_) => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
         Ok(match found.as_slice() {
             [] => Alone::Nowhere,
             [lock] if lock.is_height_locked() => Alone::After((lock.to_consensus_u32() & 0xffff) as u16),
@@ -113,12 +121,13 @@ impl AccountKey {
         })
     }
 
-    /// The delay of `leaf` if it's exactly `and_v(v:pk(THIS KEY),older(N))`.
-    fn alone_in(&self, leaf: &Miniscript<DescriptorPublicKey, Tap>) -> Option<RelLockTime> {
-        let Terminal::AndV(left, right) = &leaf.node else { return None };
+    /// The delay of `path` if it's exactly `and_v(v:pk(THIS KEY),older(N))`
+    /// or `and_v(v:pkh(THIS KEY),older(N))`.
+    fn alone_in<Ctx: ScriptContext>(&self, path: &Miniscript<DescriptorPublicKey, Ctx>) -> Option<RelLockTime> {
+        let Terminal::AndV(left, right) = &path.node else { return None };
         let Terminal::Verify(verify) = &left.node else { return None };
         let Terminal::Check(check) = &verify.node else { return None };
-        let Terminal::PkK(key) = &check.node else { return None };
+        let (Terminal::PkK(key) | Terminal::PkH(key)) = &check.node else { return None };
         let Terminal::Older(lock) = &right.node else { return None };
         self.is(key).then_some(*lock)
     }

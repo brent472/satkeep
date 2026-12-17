@@ -716,9 +716,8 @@ fn run(cli: Cli) -> Result<()> {
                     println!("  {role}: {key}");
                 }
             }
-            if let satkeep_savings::miniscript::Descriptor::Tr(tr) = opened.policy.descriptor() {
-                // The Ledger lists it as a key too.
-                println!("  Unspendable internal key (nobody can sign with it): {}", tr.internal_key());
+            if opened.policy.has_heir() {
+                println!("  HEIR alone after {} blocks", opened.policy.delays().heir().unwrap_or_default());
             }
             let registration = device.register(&opened.policy)?;
             wallet_dir::save_ledger(&opened.dir, &registration)?;

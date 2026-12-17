@@ -247,9 +247,17 @@ fn core_imports_both_shapes_and_phone_with_device_spends_them() {
     // Spend each coin, one shape per payment as Satkeep does: Core signs as
     // PHONE, DEVICE adds its signature, and the node accepts it.
     let coins: Vec<Value> = wallet.call("listunspent", &[]).unwrap();
-    let mut shapes: Vec<&str> = coins.iter().map(|c| c["desc"].as_str().unwrap().split('(').next().unwrap()).collect();
+    // Both shapes are P2WSH since brief 3.43; the one with a beneficiary
+    // has the delay.
+    let mut shapes: Vec<(&str, bool)> = coins
+        .iter()
+        .map(|c| {
+            let desc = c["desc"].as_str().unwrap();
+            (desc.split('(').next().unwrap(), desc.contains("older("))
+        })
+        .collect();
     shapes.sort();
-    assert_eq!(shapes, ["tr", "wsh"], "one coin of each shape");
+    assert_eq!(shapes, [("wsh", false), ("wsh", true)], "one coin of each shape");
     for coin in &coins {
         let amount = coin["amount"].as_f64().unwrap();
         let to = owner.node.new_address().to_string();
@@ -315,7 +323,14 @@ fn core_out_writes_the_import_file_once_and_it_imports() {
     assert_eq!(entries.len(), 4, "receive and change for each wallet");
     assert!(entries.iter().all(|e| e["desc"].as_str().unwrap().contains("tprv")), "each holds PHONE's private key");
     assert_eq!(entries.iter().map(|e| e["internal"].as_bool().unwrap()).collect::<Vec<_>>(), [false, true, false, true]);
-    assert!(entries.iter().all(|e| e["active"] == json!(true)), "one wallet of each shape: both active");
+    // Both wallets are P2WSH (brief 3.43), and Core keeps one active
+    // descriptor per address type: the newest wallet, the one new coins go
+    // to. The older one is still imported, so its coins are still seen.
+    assert_eq!(
+        entries.iter().map(|e| e["active"].as_bool().unwrap()).collect::<Vec<_>>(),
+        [false, false, true, true],
+        "only the newest wallet is active"
+    );
 
     // The file imports into a blank descriptor wallet as it is.
     owner.node.rpc().call::<Value>("createwallet", &[json!("fromfile"), json!(false), json!(true)]).unwrap();
@@ -596,17 +611,23 @@ fn the_heirs_route_needs_the_kit_and_12_words_and_never_takes_a_second_key() {
 fn a_changed_setup_that_only_mentions_the_heir_key_offers_nothing() {
     let owner = Owner::new();
     let key = owner.key_file("heir.key", &owner.heir_key);
-    let real = owner.heir.export_descriptor();
-    let internal = &real[3..real.find(',').unwrap()];
     let pk = |k: &HolderKey| k.public_key(0).to_string();
     let (phone, device, heir) = (pk(&owner.phone), pk(&owner.device), pk(&owner.heir_key));
     let stranger = pk(&HolderKey::generate());
+    // Any key nobody here holds will do as a Taproot internal key: the route
+    // only reads the leaves.
+    let internal = pk(&HolderKey::generate());
     let cases = [
+        // P2WSH, the shape since brief 3.43.
         // HEIR only in the 2-of-3; a stranger's key behind the delay.
-        (format!("tr({internal},{{multi_a(2,{phone},{device},{heir}),and_v(v:pk({stranger}),older(20))}})"), "not in a path the heir can use alone"),
+        (format!("wsh(or_d(multi(2,{phone},{device},{heir}),and_v(v:pkh({stranger}),older(20))))"), "not in a path the heir can use alone"),
         // HEIR with someone else behind the delay.
-        (format!("tr({internal},{{multi_a(2,{phone},{device},{stranger}),and_v(v:multi_a(2,{heir},{stranger}),older(20))}})"), "not in a path the heir can use alone"),
+        (format!("wsh(or_d(multi(2,{phone},{device},{stranger}),and_v(v:multi(2,{heir},{stranger}),older(20))))"), "not in a path the heir can use alone"),
         // A time-based delay (bit 22 set: 512 seconds), not blocks.
+        (format!("wsh(or_d(multi(2,{phone},{device},{stranger}),and_v(v:pkh({heir}),older(4194305))))"), "time-based"),
+        // The same in Taproot, as in kits made before brief 3.43.
+        (format!("tr({internal},{{multi_a(2,{phone},{device},{heir}),and_v(v:pk({stranger}),older(20))}})"), "not in a path the heir can use alone"),
+        (format!("tr({internal},{{multi_a(2,{phone},{device},{stranger}),and_v(v:multi_a(2,{heir},{stranger}),older(20))}})"), "not in a path the heir can use alone"),
         (format!("tr({internal},{{multi_a(2,{phone},{device},{stranger}),and_v(v:pk({heir}),older(4194305))}})"), "time-based"),
     ];
     for (i, (descriptor, why)) in cases.iter().enumerate() {
@@ -673,8 +694,10 @@ fn sparrow_gets_the_wallet_without_a_beneficiary_and_liana_the_one_with() {
 #[test]
 fn sparrow_refuses_savings_with_a_beneficiary_and_points_to_liana() {
     let owner = Owner::new();
-    let taproot_only = WalletSetup { savings: owner.setup.savings[1..].to_vec(), ..owner.setup.clone() };
-    let kit = owner.kit_for("taproot.pdf", &owner.phone, &taproot_only, &taproot_only, owner.secret);
+    // P2WSH like plain Savings, but with a delayed path Sparrow can't read.
+    let beneficiary_only = WalletSetup { savings: owner.setup.savings[1..].to_vec(), ..owner.setup.clone() };
+    assert!(beneficiary_only.savings[0].descriptor.starts_with("wsh(or_d("));
+    let kit = owner.kit_for("beneficiary.pdf", &owner.phone, &beneficiary_only, &beneficiary_only, owner.secret);
     let (key, file) = (owner.second_key(), owner.dir.file("sparrow.txt"));
     let err = owner.fails(&["sparrow", "--kit", &kit_s(&kit), "--simulated-device", &kit_s(&key), "--out", &kit_s(&file)]);
     assert!(err.contains("goes to Liana: `satkeep-restore liana`"), "{err}");

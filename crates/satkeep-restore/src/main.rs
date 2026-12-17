@@ -10,7 +10,7 @@ use clap::{Args, Parser, Subcommand};
 use satkeep_backup::bip39::Language;
 use satkeep_backup::kit::Kit;
 use satkeep_backup::zeroize::Zeroizing;
-use satkeep_restore::{bitcoind, describe, is_taproot, read_kit, routes, unlock, wallets};
+use satkeep_restore::{bitcoind, describe, has_beneficiary, read_kit, routes, unlock, wallets};
 
 #[derive(Parser)]
 #[command(name = "satkeep-restore", version, about = "Restore Satkeep Savings from an exit kit and the second key. Test networks only.")]
@@ -175,7 +175,7 @@ fn run(cli: Cli) -> Result<()> {
                 .savings
                 .iter()
                 .enumerate()
-                .filter(|(_, w)| !is_taproot(&w.descriptor))
+                .filter(|(_, w)| !has_beneficiary(&w.descriptor))
                 .map(|(i, w)| (i + 1, w.descriptor.as_str()))
                 .collect();
             if plain.is_empty() {
@@ -192,7 +192,7 @@ fn run(cli: Cli) -> Result<()> {
                 written.push(path);
             }
             for (i, wallet) in unlocked.setup.savings.iter().enumerate() {
-                if is_taproot(&wallet.descriptor) {
+                if has_beneficiary(&wallet.descriptor) {
                     println!("Savings wallet {}: it has a beneficiary, so it goes to Liana (`satkeep-restore liana`).", i + 1);
                 }
             }
@@ -223,7 +223,7 @@ fn run(cli: Cli) -> Result<()> {
             show_phrase_if(show_phrase, &unlocked, "for Liana's hot signer");
             print!("{}", routes(&unlocked.setup));
             let newest = unlocked.setup.savings.last().expect("a setup has at least one Savings wallet");
-            if is_taproot(&newest.descriptor) {
+            if has_beneficiary(&newest.descriptor) {
                 println!(
                     "\nNext: open Liana, create a new wallet from Savings wallet {}'s descriptor above, and add the \
                      phone key as a hot signer.",

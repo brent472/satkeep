@@ -298,7 +298,24 @@ pub fn open(dir: &Path) -> Result<Opened> {
         .descriptor(KeychainKind::Internal, Some(change.to_string()))
         .check_network(config.network.network())
         .load_wallet(&mut db)
-        .context("loading the wallet database")?
+        .map_err(|e| {
+            // Before brief 3.43, Savings with a beneficiary was Taproot. Such a
+            // wallet's database holds tr() descriptors, which no longer match.
+            let mismatch = matches!(
+                &e,
+                bdk_wallet::LoadWithPersistError::InvalidChangeSet(bdk_wallet::LoadError::Mismatch(
+                    bdk_wallet::LoadMismatch::Descriptor { .. }
+                ))
+            );
+            if mismatch && policy.has_heir() {
+                anyhow::anyhow!(
+                    "this wallet was made when Savings with a beneficiary was Taproot; Satkeep now uses P2WSH, \
+                     so make a new wallet with `satkeep create` (test networks only, so its coins aren't real)"
+                )
+            } else {
+                anyhow::Error::new(e).context("loading the wallet database")
+            }
+        })?
         .with_context(|| format!("the wallet database in {} is empty", dir.display()))?;
     Ok(Opened { dir: dir.to_path_buf(), config, policy, wallet, db })
 }

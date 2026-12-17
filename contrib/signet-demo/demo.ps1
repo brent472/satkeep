@@ -7,7 +7,7 @@
 #   .\contrib\signet-demo\demo.ps1 setup     # keys, plain Savings, a funding address
 #   .\contrib\signet-demo\demo.ps1 plain     # 2 of 3, once per pair of keys
 #   .\contrib\signet-demo\demo.ps1 move      # add a beneficiary: one 2-of-3 move
-#   .\contrib\signet-demo\demo.ps1 taproot   # 2 of 3 with the heir path in place, and a check-in
+#   .\contrib\signet-demo\demo.ps1 beneficiary   # 2 of 3 with the heir path in place, and a check-in
 #   .\contrib\signet-demo\demo.ps1 heir      # HEIR alone, once the heir delay has passed
 #
 # Test networks only. The four keys are fresh test keys, saved under
@@ -18,7 +18,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("setup", "plain", "move", "taproot", "heir")]
+    [ValidateSet("setup", "plain", "move", "beneficiary", "heir")]
     [string]$Step
 )
 
@@ -142,15 +142,15 @@ switch ($Step) {
         Satkeep $plain @("add-heir", "--heir", $heir, "--heir-delay", "$heirDelay",
             "--checkin-interval", "$checkinInterval", "--checkin-margin", "$checkinMargin",
             "--refresh-window", "$refreshWindow", "--new-wallet-dir", $heirs, "--out", $psbt) | Write-Host
-        Approve-And-Send $plain $psbt @("phone", "device") "move to Taproot (PHONE + DEVICE)" | Out-Null
+        Approve-And-Send $plain $psbt @("phone", "device") "move to Savings with a beneficiary (PHONE + DEVICE)" | Out-Null
         Satkeep $heirs @("balance") | Write-Host
     }
-    "taproot" {
-        Pay $heirs "pay-device-helper" @("device", "helper") "Taproot 2-of-3 (DEVICE + HELPER)"
-        Pay $heirs "pay-phone-device" @("phone", "device") "Taproot 2-of-3 (PHONE + DEVICE)"
+    "beneficiary" {
+        Pay $heirs "pay-device-helper" @("device", "helper") "With a beneficiary: 2 of 3 (DEVICE + HELPER)"
+        Pay $heirs "pay-phone-device" @("phone", "device") "With a beneficiary: 2 of 3 (PHONE + DEVICE)"
         $psbt = Join-Path $heirs "checkin.psbt"
         Satkeep $heirs @("checkin", "--out", $psbt) | Write-Host
-        Approve-And-Send $heirs $psbt @("phone", "helper") "Taproot check-in (PHONE + HELPER)" | Out-Null
+        Approve-And-Send $heirs $psbt @("phone", "helper") "With a beneficiary: check-in (PHONE + HELPER)" | Out-Null
         Satkeep $heirs @("balance") | Write-Host
     }
     "heir" {
@@ -167,7 +167,7 @@ switch ($Step) {
             Write-Host "  $($try.err.Trim()); waiting for the next block"
             Start-Sleep -Seconds 300
         }
-        Approve-And-Send $heirs $psbt @("heir") "Taproot HEIR alone, after $heirDelay blocks" | Out-Null
+        Approve-And-Send $heirs $psbt @("heir") "With a beneficiary: HEIR alone, after $heirDelay blocks" | Out-Null
         Satkeep $heirs @("balance") | Write-Host
     }
 }

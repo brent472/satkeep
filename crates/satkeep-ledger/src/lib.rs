@@ -13,8 +13,8 @@
 //!    Ledger knows) that proves the registration later. The code isn't
 //!    secret, but Satkeep never prints it.
 //! 3. [`Ledger::sign`]: the Ledger shows a Savings payment, the owner
-//!    approves it, and it signs as DEVICE: the 2-of-3 leaf of Savings with a
-//!    beneficiary, or the multisig script of Savings with none.
+//!    approves it, and it signs as DEVICE, with ECDSA: the 2 of 3 in the
+//!    P2WSH script of Savings with a beneficiary or without one.
 //!
 //! The Ledger signs only for a wallet registered on it, and only with the
 //! approval code it gave for that wallet. Its signature alone moves

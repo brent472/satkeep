@@ -16,7 +16,7 @@ use satkeep_savings::bitcoin::taproot::{LeafVersion, TapLeafHash};
 use satkeep_savings::bitcoin::{Address, Amount, FeeRate, Network, Transaction, Witness, XOnlyPublicKey};
 use satkeep_savings::miniscript::descriptor::DescriptorPublicKey;
 use satkeep_savings::miniscript::{Miniscript, Segwitv0, Tap};
-use satkeep_savings::{Delays, HolderKey, SavingsKeys, SavingsPolicy};
+use satkeep_savings::{Delays, HeirShape, HolderKey, SavingsKeys, SavingsPolicy};
 
 /// Fixed fee rate for every test spend. Regtest has no fee estimates; this
 /// sits safely above the default relay minimum.
@@ -57,22 +57,34 @@ pub struct Savings {
     device: HolderKey,
     helper: HolderKey,
     heir: HolderKey,
+    /// The shape this wallet, and any wallet it adds a beneficiary in, uses.
+    shape: HeirShape,
 }
 
+/// Both shapes of Savings with a beneficiary: P2WSH, which Satkeep uses, and
+/// the Taproot version, kept working in case the outside review prefers it.
+pub const HEIR_SHAPES: [HeirShape; 2] = [HeirShape::P2wsh, HeirShape::Taproot];
+
 impl Savings {
-    /// Fresh keys. With an heir delay, Savings with a beneficiary; with
-    /// `Delays::none()`, plain 2 of 3.
+    /// Fresh keys. With an heir delay, Savings with a beneficiary in P2WSH;
+    /// with `Delays::none()`, plain 2 of 3.
     pub fn new(delays: Delays) -> Self {
+        Self::new_in(HeirShape::P2wsh, delays)
+    }
+
+    /// Like [`Self::new`], with a beneficiary in `shape`.
+    pub fn new_in(shape: HeirShape, delays: Delays) -> Self {
         let keys = [(); 4].map(|_| HolderKey::generate());
-        Self::from_keys(keys, delays)
+        Self::assemble(shape, keys, None, delays)
     }
 
     /// The same PHONE, DEVICE and HELPER, and the same HEIR holder, as a
-    /// wallet with a beneficiary: what adding one moves Savings to.
+    /// wallet with a beneficiary, in this wallet's shape: what adding one
+    /// moves Savings to.
     pub fn with_heir_added(&self, heir_delay: u16) -> Self {
         let copy = |k: &HolderKey| HolderKey::from_secret_str(&k.to_secret_string()).unwrap();
         let keys = [copy(&self.phone), copy(&self.device), copy(&self.helper), copy(&self.heir)];
-        Self::from_keys(keys, Delays::with_heir(heir_delay).unwrap())
+        Self::assemble(self.shape, keys, None, Delays::with_heir(heir_delay).unwrap())
     }
 
     /// The same PHONE, DEVICE and HELPER with a beneficiary, but a HEIR key
@@ -80,7 +92,7 @@ impl Savings {
     pub fn with_stranger_as_heir(&self, heir_delay: u16) -> Self {
         let copy = |k: &HolderKey| HolderKey::from_secret_str(&k.to_secret_string()).unwrap();
         let keys = [copy(&self.phone), copy(&self.device), copy(&self.helper), HolderKey::generate()];
-        Self::from_keys(keys, Delays::with_heir(heir_delay).unwrap())
+        Self::assemble(self.shape, keys, None, Delays::with_heir(heir_delay).unwrap())
     }
 
     /// Fresh PHONE, HELPER and HEIR, with DEVICE's public key from outside,
@@ -88,14 +100,16 @@ impl Savings {
     /// signs wherever its key is.
     pub fn with_device_key(device: DescriptorPublicKey, delays: Delays) -> Self {
         let keys = [(); 4].map(|_| HolderKey::generate());
-        Self::assemble(keys, Some(device), delays)
+        Self::assemble(HeirShape::P2wsh, keys, Some(device), delays)
     }
 
-    fn from_keys(keys: [HolderKey; 4], delays: Delays) -> Self {
-        Self::assemble(keys, None, delays)
+    /// The shape this wallet's beneficiary version uses.
+    pub fn shape(&self) -> HeirShape {
+        self.shape
     }
 
     fn assemble(
+        shape: HeirShape,
         [phone, device, helper, heir]: [HolderKey; 4],
         device_key: Option<DescriptorPublicKey>,
         delays: Delays,
@@ -103,13 +117,13 @@ impl Savings {
         let heir_key = delays.heir().map(|_| heir.public_key(0));
         let device_key = device_key.unwrap_or_else(|| device.public_key(0));
         let keys = SavingsKeys::new(phone.public_key(0), device_key, helper.public_key(0), heir_key).unwrap();
-        let policy = SavingsPolicy::new(keys, delays, Network::Regtest).unwrap();
+        let policy = SavingsPolicy::with_heir_shape(keys, delays, Network::Regtest, shape).unwrap();
         let (receive, change) = policy.receive_and_change();
         let wallet = Wallet::create(receive.to_string(), change.to_string())
             .network(Network::Regtest)
             .create_wallet_no_persist()
             .unwrap();
-        Self { policy, wallet, phone, device, helper, heir }
+        Self { policy, wallet, phone, device, helper, heir, shape }
     }
 
     /// The paths this wallet has: 2 of 3, plus the heir path with a
@@ -237,13 +251,19 @@ impl Savings {
     }
 
     /// Builds the spend by hand, sidestepping BDK and miniscript: puts
-    /// whatever signatures the PSBT has for `path`'s leaf into a witness for
-    /// that leaf, missing ones as empty, and lets the network judge it.
-    /// For P2WSH Savings (no beneficiary), the multisig script instead.
+    /// whatever signatures the PSBT has for `path` into a witness for that
+    /// path, missing ones as empty, and lets the network judge it. For
+    /// P2WSH, the witness script; for Taproot, `path`'s leaf.
     pub fn forced(&self, psbt: &Psbt, path: Path) -> Transaction {
         if !self.policy.has_heir() {
-            assert_eq!(path, Path::TwoOfThree, "P2WSH Savings has only the 2-of-3 path");
+            assert_eq!(path, Path::TwoOfThree, "plain Savings has only the 2-of-3 path");
             return self.forced_p2wsh(psbt);
+        }
+        if self.policy.heir_shape() == HeirShape::P2wsh {
+            return match path {
+                Path::TwoOfThree => self.forced_p2wsh(psbt),
+                Path::Heir => self.forced_p2wsh_heir(psbt),
+            };
         }
         let mut tx = psbt.unsigned_tx.clone();
         for (i, input) in psbt.inputs.iter().enumerate() {
@@ -271,18 +291,59 @@ impl Savings {
         tx
     }
 
-    /// The P2WSH 2-of-3 by hand: CHECKMULTISIG's dummy item, the signatures
-    /// the PSBT has in the script's key order, empty slots up to two, then
-    /// the script. With fewer than two real signatures the script fails.
+    /// The P2WSH heir path by hand: HEIR's signature (or an empty one), HEIR's
+    /// key, three empty items that fail the 2-of-3 check without failing the
+    /// script, then the script. HEIR's key is whichever key in the PSBT hashes
+    /// to the script's key hash.
+    fn forced_p2wsh_heir(&self, psbt: &Psbt) -> Transaction {
+        use satkeep_savings::bitcoin::PublicKey;
+        use satkeep_savings::bitcoin::hashes::Hash;
+        let mut tx = psbt.unsigned_tx.clone();
+        for (i, input) in psbt.inputs.iter().enumerate() {
+            let script = input.witness_script.as_ref().unwrap_or_else(|| panic!("input {i} has no witness script"));
+            let heir_hash = script
+                .instructions()
+                .filter_map(Result::ok)
+                .find_map(|ins| ins.push_bytes().filter(|b| b.len() == 20).map(|b| b.as_bytes().to_vec()))
+                .unwrap_or_else(|| panic!("input {i}'s script has no key hash"));
+            let heir = input
+                .bip32_derivation
+                .keys()
+                .map(|k| PublicKey::new(*k))
+                .find(|k| k.pubkey_hash().as_byte_array()[..] == heir_hash[..])
+                .unwrap_or_else(|| panic!("input {i} doesn't list HEIR's key"));
+            let mut witness = Witness::new();
+            match input.partial_sigs.get(&heir) {
+                Some(sig) => witness.push(sig.to_vec()),
+                None => witness.push([]),
+            }
+            witness.push(heir.to_bytes());
+            for _ in 0..3 {
+                witness.push([]);
+            }
+            witness.push(script.as_bytes());
+            tx.input[i].witness = witness;
+        }
+        tx
+    }
+
+    /// The P2WSH 2-of-3 by hand, for either P2WSH shape: CHECKMULTISIG's
+    /// dummy item, the signatures the PSBT has for the multisig keys in the
+    /// script's order, empty slots up to two, then the script. With fewer
+    /// than two real signatures the multisig fails: in plain Savings that
+    /// fails the script, and with a beneficiary it falls through to the heir
+    /// check, which then has nothing to check and fails.
     fn forced_p2wsh(&self, psbt: &Psbt) -> Transaction {
         let mut tx = psbt.unsigned_tx.clone();
         for (i, input) in psbt.inputs.iter().enumerate() {
             let script = input.witness_script.as_ref().unwrap_or_else(|| panic!("input {i} has no witness script"));
-            let ms = Miniscript::<satkeep_savings::bitcoin::PublicKey, Segwitv0>::parse(script).unwrap();
+            let ms = parse_p2wsh(script);
             let mut witness = Witness::new();
             witness.push([]);
             let mut slots = 0;
-            for key in ms.iter_pk() {
+            // Only the multisig's three keys: in the beneficiary shape HEIR's
+            // key appears in the script only as a hash.
+            for key in ms.iter_pk().take(3) {
                 if let Some(sig) = input.partial_sigs.get(&key) {
                     if slots < 2 {
                         witness.push(sig.to_vec());
@@ -300,16 +361,30 @@ impl Savings {
     }
 
     /// Which path a finalized spend used: for Taproot, the leaf it revealed;
-    /// for P2WSH, always 2 of 3.
+    /// for P2WSH, read from the witness: 2 of 3 is the empty item, two
+    /// signatures and the script (4 items); the heir path is HEIR's signature
+    /// and key, three empty items and the script (6 items).
     pub fn path_used(&self, tx: &Transaction) -> Path {
-        if !self.policy.has_heir() {
-            let script = tx.input[0].witness.last().expect("a witness");
-            let ms = Miniscript::<satkeep_savings::bitcoin::PublicKey, Segwitv0>::parse(
-                satkeep_savings::bitcoin::Script::from_bytes(script),
-            )
-            .expect("a multisig witness script");
-            assert!(ms.to_string().starts_with("sortedmulti(2,") || ms.to_string().starts_with("multi(2,"), "{ms}");
-            return Path::TwoOfThree;
+        if self.policy.heir_shape() == HeirShape::P2wsh {
+            let witness = &tx.input[0].witness;
+            let script = witness.last().expect("a witness");
+            let ms = parse_p2wsh(satkeep_savings::bitcoin::Script::from_bytes(script)).to_string();
+            if !self.policy.has_heir() {
+                assert!(ms.starts_with("multi(2,"), "plain Savings: {ms}");
+                assert_eq!(witness.len(), 4);
+                return Path::TwoOfThree;
+            }
+            assert!(ms.starts_with("or_d(multi(2,") && ms.ends_with(&format!("older({})))", self.heir_delay())), "{ms}");
+            let items: Vec<&[u8]> = witness.iter().collect();
+            return match items.as_slice() {
+                [dummy, a, b, _] if dummy.is_empty() && !a.is_empty() && !b.is_empty() => Path::TwoOfThree,
+                // The sequence isn't checked here: a BDK pin test uses this to
+                // show BDK took the heir path with a sequence that has no delay.
+                [sig, key, e1, e2, e3, _] if !sig.is_empty() && key.len() == 33 && [e1, e2, e3].iter().all(|e| e.is_empty()) => {
+                    Path::Heir
+                }
+                _ => panic!("unexpected witness: {} items", items.len()),
+            };
         }
         let leaf = tx.input[0].witness.taproot_leaf_script().expect("a script-path spend");
         assert_eq!(leaf.version, LeafVersion::TapScript);
@@ -326,4 +401,31 @@ impl Savings {
             panic!("unexpected leaf {ms}")
         }
     }
+}
+
+/// Parses a P2WSH Savings witness script. With a beneficiary it holds HEIR's
+/// key only as a hash, which miniscript's default parser refuses, since it
+/// can't name the key; the extended parser reads it as a raw key hash.
+fn parse_p2wsh(script: &satkeep_savings::bitcoin::Script) -> Miniscript<satkeep_savings::bitcoin::PublicKey, Segwitv0> {
+    Miniscript::parse_with_ext(script, &satkeep_savings::miniscript::ExtParams::allow_all()).expect("a Savings witness script")
+}
+
+/// Runs each named test, a `fn name(shape: HeirShape)`, once per shape of
+/// Savings with a beneficiary: as `name::p2wsh` and `name::taproot`.
+#[macro_export]
+macro_rules! in_both_shapes {
+    ($($name:ident),* $(,)?) => {
+        $(
+            mod $name {
+                #[test]
+                fn p2wsh() {
+                    super::$name(satkeep_savings::HeirShape::P2wsh)
+                }
+                #[test]
+                fn taproot() {
+                    super::$name(satkeep_savings::HeirShape::Taproot)
+                }
+            }
+        )*
+    };
 }

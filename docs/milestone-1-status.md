@@ -8,7 +8,7 @@ Status on 29 October 2026, after the signet run, the Sparrow import and the Ledg
 
 | # | Item | Status | Where |
 | --- | --- | --- | --- |
-| 1 | **The Savings policy in miniscript, both shapes:** plain 2 of 3 (`wsh(sortedmulti(2,PHONE,DEVICE,HELPER))`), and Taproot with HEIR after the heir delay | **Done** | `satkeep-savings` (#6) |
+| 1 | **The Savings policy in miniscript, both shapes:** plain 2 of 3 (`wsh(sortedmulti(2,PHONE,DEVICE,HELPER))`), and Taproot with HEIR after the heir delay (P2WSH since brief 3.43: `docs/savings-segwit-heir.md`) | **Done** | `satkeep-savings` (#6) |
 | 1a | The heir delay is configurable, with a configurable minimum | **Done** | #6, #7 |
 | 1b | Adding a beneficiary moves Savings in one payment, and each signer checks the move against its own settings | **Done** | #7 |
 | 1c | The device-only path is gone (brief 3.8) | **Done** | #6 |

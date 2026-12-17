@@ -204,3 +204,31 @@ fn a_wallet_made_with_the_card_only_path_gets_a_clear_error() {
     let err = cli.fails(&["address"]);
     assert!(err.contains("card-only delayed path (DEVICE_R), which Satkeep no longer has"), "{err}");
 }
+
+#[test]
+fn a_wallet_made_when_the_beneficiary_shape_was_taproot_gets_a_clear_error() {
+    // Before brief 3.43, Savings with a beneficiary was Taproot. A wallet
+    // folder from then holds Taproot descriptors in its database.
+    use satkeep_savings::bitcoin::Network;
+    use satkeep_savings::{Delays, SavingsKeys, SavingsPolicy};
+    let node = Node::start();
+    let cli = Cli::new(&node);
+    cli.create(&Holders::generate(), 20);
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(cli.wallet_dir().join("savings.json")).unwrap()).unwrap();
+    let key = |name: &str| config[name].as_str().unwrap().parse().unwrap();
+    let keys = SavingsKeys::new(key("phone"), key("device"), key("helper"), Some(key("heir"))).unwrap();
+    let delays = Delays::with_heir(config["heir_delay"].as_u64().unwrap() as u16).unwrap();
+    let taproot = SavingsPolicy::new_taproot(keys, delays, Network::Regtest).unwrap();
+    let (receive, change) = taproot.receive_and_change();
+    let db_path = cli.wallet_dir().join("wallet.sqlite");
+    std::fs::remove_file(&db_path).unwrap();
+    let mut db = bdk_wallet::rusqlite::Connection::open(&db_path).unwrap();
+    bdk_wallet::Wallet::create(receive.to_string(), change.to_string())
+        .network(Network::Regtest)
+        .create_wallet(&mut db)
+        .unwrap();
+    drop(db);
+    let err = cli.fails(&["address"]);
+    assert!(err.contains("made when Savings with a beneficiary was Taproot"), "{err}");
+}
