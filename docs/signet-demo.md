@@ -4,6 +4,8 @@ One transaction for each allowed Savings path, in both shapes, on the public sig
 
 **Test bitcoin only.** Signet coins have no value. The four keys were fresh test keys made by `satkeep keygen` for this run, kept outside the repo, and never printed.
 
+**Savings with a beneficiary is P2WSH since brief 3.43** ([`savings-segwit-heir.md`](savings-segwit-heir.md)). The October run below made it in Taproot, so rows 4–8 are kept as history: the move, the 2-of-3 payments and check-in, and the heir's spend are to be run again on the P2WSH shape (that note's Section 9). Plain Savings didn't change, so its rows (S, 1–3, R) stand.
+
 ## What ran
 
 Run on 25 October 2026, blocks 327,923 to 327,965, with `satkeep` built from main at `4133904` and Bitcoin Core 31.1 on signet, pruned (`-prune=550`), on Windows. Payments went to an address nobody can spend from (a Taproot output to the NUMS point, `tb1p2zffkaxp…tqqeygjde`).
@@ -40,8 +42,8 @@ Each transaction was read back from the node (`getrawtransaction` with its block
 - **S, 1–3, R and 4** spend the P2WSH `sortedmulti` script (`OP_2 <key> <key> <key> OP_3 OP_CHECKMULTISIG`) with two signatures.
   - S was signed by Sparrow alone.
   - 4 spends two coins, each with two signatures.
-- **5–7** spend the Taproot `multi_a` leaf (ending `OP_CHECKSIGADD OP_2 OP_NUMEQUAL`) with two signatures.
-- **8** spends the heir leaf (`<HEIR> OP_CHECKSIGVERIFY OP_12 OP_CHECKSEQUENCEVERIFY`) with one signature, and its input's `nSequence` is 12.
+- **5–7** (Taproot, before brief 3.43) spend the `multi_a` leaf (ending `OP_CHECKSIGADD OP_2 OP_NUMEQUAL`) with two signatures.
+- **8** (Taproot, before brief 3.43) spends the heir leaf (`<HEIR> OP_CHECKSIGVERIFY OP_12 OP_CHECKSEQUENCEVERIFY`) with one signature, and its input's `nSequence` is 12.
 - **4** has one output, the new wallet's first address (`tb1pv7kfpc96…lqzx7mmn`). Bitcoin Core derives the same address from the new wallet's descriptor. The move check in `sign` and `broadcast` compared it with the beneficiary and heir delay set up in the old wallet's settings.
 - **S** has two outputs, receive address 1 and change address 0 of the same wallet, which Bitcoin Core also derives from the descriptor.
 - **R** pays the faucet's address: the funding transaction (0) sends the faucet's own change there.
@@ -56,7 +58,7 @@ Public descriptors only, test keys on signet, so anyone can check the addresses 
 wsh(sortedmulti(2,[e54c53b1/87'/1'/0']tpubDChvZNVMps14g7P2zZQU6xQHGCMn8tKqiEyDXqLDEAjmQr71X8dze3phJ7W3hSLjtFMEiaZQ6DRY68oa455SEtHxcWUBRsWYdzdH4eJE7zY/<0;1>/*,[535d6969/87'/1'/0']tpubDCnBpxTnoXR6biicw9U6gvwzuNBQcm7NMzWy1V65bPs5PjVwUViWvGtQK7xcvTHiBnYdLdHrqL6rrZetNVpp3vwKwZqvVhAAkhsRM1iSFtX/<0;1>/*,[9dd0ab86/87'/1'/0']tpubDCjTGz2DSBFW9NP3FDqzAhPtDhqbVXgYAr299pqcLZa8v5Y5s1gaA8Yaz4wH9QszsVf3uYe25DRmAQZad9YKQtJPKJmayNJ42YLF4uyQgC2/<0;1>/*))#0nd9aqa3
 ```
 
-**Savings with a beneficiary** (birthday 327,947):
+**Savings with a beneficiary** (birthday 327,947), in Taproot as it was before brief 3.43:
 
 ```
 tr(tpubD6NzVbkrYhZ4YsjtrAJMZjXpsQJ6ht9VFpTukjDh418s5stNHaDnT7X2vnUB1YjztD6zue6ZjFqR6px4X4NMxrp77Jq445z8hUX2fyXyKWu/<0;1>/*,{multi_a(2,[e54c53b1/87'/1'/0']tpubDChvZNVMps14g7P2zZQU6xQHGCMn8tKqiEyDXqLDEAjmQr71X8dze3phJ7W3hSLjtFMEiaZQ6DRY68oa455SEtHxcWUBRsWYdzdH4eJE7zY/<0;1>/*,[535d6969/87'/1'/0']tpubDCnBpxTnoXR6biicw9U6gvwzuNBQcm7NMzWy1V65bPs5PjVwUViWvGtQK7xcvTHiBnYdLdHrqL6rrZetNVpp3vwKwZqvVhAAkhsRM1iSFtX/<0;1>/*,[9dd0ab86/87'/1'/0']tpubDCjTGz2DSBFW9NP3FDqzAhPtDhqbVXgYAr299pqcLZa8v5Y5s1gaA8Yaz4wH9QszsVf3uYe25DRmAQZad9YKQtJPKJmayNJ42YLF4uyQgC2/<0;1>/*),and_v(v:pk([10bb64cc/87'/1'/0']tpubDDSvDRiUVjNpLopxWhyyLxDfko8VXWP52HXRx9QmdC8H93xyibVrwJxrSTB6bbHKmYJbEUMFZ79U2QsgxaEvw2uPRs5G1brthCCpEA6c3qA/<0;1>/*),older(12))})#mwh3fgnm
@@ -96,7 +98,7 @@ From the repo root, with a signet node running and synced, in Windows PowerShell
 .\contrib\signet-demo\demo.ps1 setup     # fresh keys, Savings with no beneficiary, a funding address
 .\contrib\signet-demo\demo.ps1 plain     # 2 of 3, once per pair of keys
 .\contrib\signet-demo\demo.ps1 move      # add a beneficiary: the move
-.\contrib\signet-demo\demo.ps1 taproot   # 2 of 3 with the heir path in place, and a check-in
+.\contrib\signet-demo\demo.ps1 beneficiary   # 2 of 3 with the heir path in place, and a check-in
 .\contrib\signet-demo\demo.ps1 heir      # HEIR alone, once the heir delay has passed
 ```
 

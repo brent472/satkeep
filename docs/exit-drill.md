@@ -6,17 +6,18 @@ Milestone 1, step 4. Can someone holding the Savings keys and the wallet descrip
 
 | Shape | Exits checked | Paths |
 | --- | --- | --- |
-| **With a beneficiary:** Taproot, 2 of 3 plus HEIR after the heir delay | **Liana** v15.0, and **Bitcoin Core** 31.1 alone | Any 2 of 3 at any time; HEIR alone once its delay has passed, refused one block early; DEVICE alone never |
+| **With a beneficiary:** `wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(N))))`, P2WSH since brief 3.43 (Taproot in the October runs below) | **Liana** v15.0, and **Bitcoin Core** 31.1 alone | Any 2 of 3 at any time; HEIR alone once its delay has passed, refused one block early; DEVICE alone never |
 | **No beneficiary yet:** `wsh(sortedmulti(2, PHONE, DEVICE, HELPER))`, the standard P2WSH multisig format | **Bitcoin Core** 31.1 alone end to end; the export checked against **Sparrow**'s descriptor parser on every run, and imported and spent in the real **Sparrow** 2.5.5 on signet, by hand (2026-10-25) | Any 2 of 3 at any time; no single key ever |
 
-- **Why two formats:** Liana refuses a policy with no timelocked path, while the standard P2WSH multisig format is read by Bitcoin Core, Sparrow, Electrum, Nunchuk and others. See [Why two formats](../crates/satkeep-savings/README.md#why-two-formats).
+- **Why two formats:** Liana refuses a policy with no timelocked path, while the standard P2WSH multisig format is read by Bitcoin Core, Sparrow, Electrum, Nunchuk and others. See [Why these formats](../crates/satkeep-savings/README.md#why-these-formats).
+- **Savings with a beneficiary moved from Taproot to P2WSH** (brief 3.43, [`savings-segwit-heir.md`](savings-segwit-heir.md)), so Satochip cards that sign only ECDSA can be DEVICE. The drill now checks the P2WSH shape: Liana v15.0 takes P2WSH miniscript, and Sparrow's parser refuses it (checked on every run). The results below are from October 2026, on the Taproot shape; the drill's run on the P2WSH change is in its pull request.
 - **The card-only path** (DEVICE alone after 9 months) was removed in brief 3.8, so it's no longer drilled, except to show DEVICE alone is refused.
 
 ## Result
 
 From [run 40100414377](https://github.com/brent472/satkeep/actions/runs/40100414377) of the `Exit drill` workflow on 2026-10-24, after the rename to Satkeep, Ubuntu 24.04, with keys made from 12-word recovery phrases and a 20-block heir delay. All 17 checks passed, the same as [run 40025126932](https://github.com/brent472/satkeep/actions/runs/40025126932) on 2026-10-23 under the old name. (Earlier runs, [40004699830](https://github.com/brent472/satkeep/actions/runs/40004699830) and 39960059017 in the private archive, drilled the old single shape with the card-only path.)
 
-**A. With a beneficiary (Taproot)**
+**A. With a beneficiary (Taproot, in these October runs)**
 
 | Check | Liana v15.0 | Bitcoin Core 31.1 alone |
 | --- | --- | --- |
@@ -54,9 +55,9 @@ The coin the heir claims is made in the drill with 2 of 3, so its age starts in 
 | Liana | Not attempted. Liana v15.0 refuses any policy with no timelocked path: *"A Liana policy requires at least one recovery path."* ([`analysis.rs`](https://github.com/wizardsardine/liana/blob/v15.0/liana/src/descriptors/analysis.rs#L41)). An earlier run on this branch confirmed it refuses a Taproot 2-of-3 too. |
 
 **Checking how each spend went through.** The script checks that every spend was mined, and which path it used:
-- **Taproot 2-of-3 spends:** the witness has 3 signature slots plus the script and control block (5 items), and the input sequence carries no delay.
-- **The heir spend:** the witness has 1 signature (3 items), and the input sequence is exactly the delay.
-- **P2WSH 2-of-3 spends:** CHECKMULTISIG's empty item, two signatures and the script (4 items).
+- **2-of-3 spends, both shapes (P2WSH):** CHECKMULTISIG's empty item, two signatures and the script (4 items), and the input sequence carries no delay.
+- **The heir spend (P2WSH):** HEIR's signature and key, three empty items that fail the 2 of 3 without failing the script, and the script (6 items), and the input sequence is exactly the delay.
+- (In Taproot, until brief 3.43: 5 items for a 2-of-3 spend, 3 for the heir's.)
 
 **Liana and the network agree to the block.** Liana refuses at 19 confirmations and spends at 20, the same as the node's own rule. It's neither stricter nor looser.
 
@@ -155,7 +156,7 @@ The same steps the workflow runs, for a person with a Linux or macOS machine, a 
    ```bash
    satkeep keygen --name phone   # and device, helper, heir
    satkeep create --phone … --device … --helper … --heir … --heir-delay 20 --checkin-interval 10 --checkin-margin 5 --refresh-window 2 --min-heir-delay 20
-   satkeep export                # the Taproot descriptor, for Liana and Bitcoin Core
+   satkeep export                # wsh(or_d(…)), with a beneficiary, for Liana and Bitcoin Core
    satkeep --wallet-dir plain create --phone … --device … --helper …
    satkeep --wallet-dir plain export   # wsh(sortedmulti(2, …)), for Bitcoin Core, Sparrow and other multisig wallets
    ```
@@ -177,7 +178,7 @@ The same steps the workflow runs, for a person with a Linux or macOS machine, a 
 
 ## Findings
 
-- **Liana needed our internal key built its way (fixed).**
+- **Liana needed our internal key built its way (fixed; Taproot only).**
   - Liana only treats a Taproot internal key as unspendable if its chain code hashes the tree's keys in tree order. We hashed them in role order, so Liana refused our descriptor: *"Descriptor is not compatible with a Liana spending policy."*
   - Fixed in PR #6 (in the private archive), which changed every Savings address. Tests now pin the key to Liana's own test vectors and code.
 - **Liana needs a timelocked path.** It refuses plain 2 of 3 in any format (*"A Liana policy requires at least one recovery path"*). So Savings with no beneficiary uses the standard P2WSH multisig format instead, which more wallets read.
@@ -190,14 +191,16 @@ The same steps the workflow runs, for a person with a Linux or macOS machine, a 
   - `lianad.exe` builds and runs on Windows, but nothing can send it commands. Liana's Windows release is the desktop app (`liana-15.0.exe`).
   - So **Windows users exit through the Liana desktop app.** That's why this drill runs on Linux.
 - **Bitcoin Core alone is a second, independent exit.**
-  - Core 31.1 imports both descriptors, derives the same addresses, builds, signs and finalizes every path's spend, including choosing the right leaf for the heir spend once the sequence is set.
+  - Core 31.1 imports both descriptors, derives the same addresses, builds, signs and finalizes every path's spend, including choosing the heir path once the sequence is set.
   - It takes more manual steps than Liana: the delay has to be set as the input's sequence by hand, and nothing stops a too-early spend except the node rejecting it.
 
-### Sparrow: P2WSH Savings yes, Taproot Savings no
+### Sparrow: plain Savings yes, Savings with a beneficiary no
 
 Sparrow 2.5.5's descriptor parser, `drongo` (at the commit Sparrow 2.5.5 uses), was read, not run:
 - **Savings with no beneficiary** is a standard P2WSH multisig descriptor, the kind Sparrow imports as a multisig wallet. Its patterns for xpubs with key origins, `<0;1>` multipath and checksums ([`OutputDescriptor.java` lines 28–34](https://github.com/sparrowwallet/drongo/blob/e1c26413e4973752c9d7d43e37e39b411f21b48c/src/main/java/com/sparrowwallet/drongo/OutputDescriptor.java#L28-L34)) all match the export, and the drill checks that on every run.
-- **Savings with a beneficiary** can't be imported. Sparrow refuses any Taproot descriptor with a script tree ([lines 534–537](https://github.com/sparrowwallet/drongo/blob/e1c26413e4973752c9d7d43e37e39b411f21b48c/src/main/java/com/sparrowwallet/drongo/OutputDescriptor.java#L534-L537)): *"Taproot descriptors with script path spends are not supported"*. Its wallet types are single-signature, plain multisig and silent payments ([`PolicyType.java`](https://github.com/sparrowwallet/drongo/blob/e1c26413e4973752c9d7d43e37e39b411f21b48c/src/main/java/com/sparrowwallet/drongo/policy/PolicyType.java#L8)), with no timelocked paths.
+- **Savings with a beneficiary** can't be imported, in either shape.
+  - **P2WSH (since brief 3.43):** Sparrow's parser reads only `multi` or `sortedmulti` after `wsh(`, so `wsh(or_d(…))` doesn't parse as a wallet (checked against `drongo` master, commit `70c3bf79`, in [`savings-segwit-heir.md`](savings-segwit-heir.md), Section 5). The drill checks that its port of the parser refuses it.
+  - **Taproot (before):** Sparrow refuses any Taproot descriptor with a script tree ([lines 534–537](https://github.com/sparrowwallet/drongo/blob/e1c26413e4973752c9d7d43e37e39b411f21b48c/src/main/java/com/sparrowwallet/drongo/OutputDescriptor.java#L534-L537)): *"Taproot descriptors with script path spends are not supported"*. Its wallet types are single-signature, plain multisig and silent payments ([`PolicyType.java`](https://github.com/sparrowwallet/drongo/blob/e1c26413e4973752c9d7d43e37e39b411f21b48c/src/main/java/com/sparrowwallet/drongo/policy/PolicyType.java#L8)), with no timelocked paths.
 - **Done by hand, on signet (2026-10-25):** the real Sparrow 2.5.5 on Windows imported Savings with no beneficiary and spent 2 of 3 with no Satkeep code (table B). What its screens needed, now in the [exit guide](exit-guide.md), Step 4b:
   - **A start date.** Importing asks "Has existing transactions starting from" and won't create the wallet until a date is picked. On a pruned node, the date must be within the blocks the node keeps.
   - **12 words.** **Mnemonic Words (BIP39)** starts at 24 words; it has to be switched to **Use 12 Words**.

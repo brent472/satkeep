@@ -8,15 +8,17 @@ The rules for the Satkeep **Savings** wallet, as a descriptor in one of two shap
 
 ## Spending paths
 
-Savings has two shapes. It starts with no beneficiary, as plain 2 of 3 in the standard P2WSH multisig format; adding a beneficiary moves it to a Taproot wallet with the heir path, in one transaction ([below](#adding-a-beneficiary)).
+Savings has two shapes, both P2WSH, signed with ECDSA. It starts with no beneficiary, as plain 2 of 3 in the standard P2WSH multisig format. Adding a beneficiary moves it to a wallet with the heir path, in one transaction ([below](#adding-a-beneficiary)).
+
+**Changed in brief 3.43 (16 December 2026):** Savings with a beneficiary was Taproot until then. It moved to P2WSH so that Satochip cards with applet v0.12, which sign ECDSA but not Schnorr, can be DEVICE. The design, its measured sizes and its trade-offs are in [`docs/savings-segwit-heir.md`](../../docs/savings-segwit-heir.md). The Taproot version stays in this crate, tested, and unused ([below](#the-taproot-version-unused)).
 
 ```mermaid
 flowchart LR
     plain(["Savings, no beneficiary yet<br/>P2WSH multisig"])
     plain -->|"any time"| two1["Any 2 of<br/>PHONE · DEVICE · HELPER"]
-    heir(["Savings with a beneficiary<br/>Taproot · no key-path spend"])
-    heir -->|"leaf 1 · any time"| two2["Any 2 of<br/>PHONE · DEVICE · HELPER"]
-    heir -->|"leaf 2 · once the coin has 61,320 confirmations (about 14 months)"| alone["HEIR alone"]
+    heir(["Savings with a beneficiary<br/>P2WSH"])
+    heir -->|"any time"| two2["Any 2 of<br/>PHONE · DEVICE · HELPER"]
+    heir -->|"or else, once the coin has 61,320 confirmations (about 14 months)"| alone["HEIR alone"]
 ```
 
 | Who approves | No beneficiary | With a beneficiary |
@@ -33,31 +35,33 @@ The descriptors, with placeholder names for the keys:
 ```text
 wsh(sortedmulti(2, PHONE/<0;1>/*, DEVICE/<0;1>/*, HELPER/<0;1>/*))
 
-tr(UNSPENDABLE/<0;1>/*,
-   { multi_a(2, PHONE/<0;1>/*, DEVICE/<0;1>/*, HELPER/<0;1>/*),
-     and_v(v:pk(HEIR/<0;1>/*), older(61320)) })
+wsh(or_d(multi(2, PHONE/<0;1>/*, DEVICE/<0;1>/*, HELPER/<0;1>/*),
+         and_v(v:pkh(HEIR/<0;1>/*), older(61320))))
 ```
 
-### Why two formats
+The second runs the 2 of 3 first. Only if that fails does it check HEIR's key, by its hash, and the delay. rust-miniscript's own compiler picks this script for "2 of 3, or else HEIR after the delay", and it's Liana's P2WSH shape.
+
+### Why these formats
 
 The deciding question for each shape is how many independent tools can get the bitcoin out if Satkeep disappears.
 
-| | No beneficiary: `wsh(sortedmulti(2, …))` | With a beneficiary: Taproot policy |
+| | No beneficiary: `wsh(sortedmulti(2, …))` | With a beneficiary: `wsh(or_d(multi(2, …), and_v(v:pkh(HEIR), older(N))))` |
 | --- | --- | --- |
 | **What it needs to express** | Plain 2 of 3, nothing more | 2 of 3, plus HEIR alone after a relative timelock |
-| **Who can import and spend it** | Bitcoin Core, Sparrow, Electrum, Nunchuk and other standard multisig wallets. The exit drill checks Bitcoin Core end to end, and checks the export against Sparrow's own descriptor parser. | Liana and Bitcoin Core, both checked end to end by the exit drill. Sparrow refuses Taproot descriptors with script paths (in its source). Electrum and Nunchuk weren't checked for this shape. |
-| **Why not the other format** | Liana v15.0 refuses a policy with no timelocked path: "A Liana policy requires at least one recovery path" (`liana/src/descriptors/analysis.rs`, `MissingRecoveryPath`). A Taproot 2-of-3 would only add Bitcoin Core. | Only the heir path needs miniscript and a timelock. Taproot keeps it hidden until it's used: an everyday 2-of-3 spend reveals only the 2-of-3 leaf. |
-| **Privacy and fees** | A 2-of-3 spend reveals the whole multisig script, and is somewhat larger than a Taproot script-path spend. | Only the leaf used is revealed. |
+| **Who can import and spend it** | Bitcoin Core, Sparrow, Electrum, Nunchuk and other standard multisig wallets. The exit drill checks Bitcoin Core end to end, and checks the export against Sparrow's own descriptor parser. | Liana and Bitcoin Core, both checked end to end by the exit drill. Sparrow's parser reads only `(sorted)multi` after `wsh(`, so it refuses this shape; the drill checks that too. Electrum and Nunchuk weren't checked. |
+| **Why not the other format** | Liana v15.0 refuses a policy with no timelocked path: "A Liana policy requires at least one recovery path" (`liana/src/descriptors/analysis.rs`, `MissingRecoveryPath`). | It's the same 2 of 3 with one path added. `sortedmulti` is only allowed as a whole descriptor, so the keys go in a fixed order, PHONE, DEVICE, HELPER, which the descriptor records. |
+| **On-chain** | Before it's spent, a script hash. A spend shows the three keys and two signatures. | Before it's spent, the same. A 2-of-3 spend also shows HEIR's key hash and the heir delay: the cost brief 3.43 accepts. The heir's spend shows HEIR's key. |
 
 - **`sortedmulti`** orders the three keys by their public key at each address, the way every standard multisig wallet expects, so the same keys give the same addresses everywhere.
-- **Moving between them.** Adding a beneficiary spends every coin from the P2WSH wallet into the Taproot wallet in one 2-of-3 transaction. There's no way back to P2WSH except a new wallet and another move.
+- **Moving between them.** Adding a beneficiary spends every coin from the plain wallet into the wallet with a beneficiary in one 2-of-3 transaction. There's no way back except a new wallet and another move.
+- **Sizes,** measured on regtest (`docs/savings-segwit-heir.md`, Section 3): a 2-of-3 input is 104 vB plain and 112.25 vB with a beneficiary, and the heir's is 103.25 vB. In Taproot they were 116.75 and 83.75 vB.
 
 ## Using it
 
 ```rust
 let keys = SavingsKeys::new(phone, device, helper, Some(heir))?;       // or None: no beneficiary yet
 let policy = SavingsPolicy::new(keys, Delays::with_heir(DEFAULT_HEIR_DELAY)?, Network::Regtest)?; // or Delays::none()
-let descriptor = policy.export_descriptor();          // wsh(sortedmulti(…)) or tr(…), for backup and other wallets
+let descriptor = policy.export_descriptor();          // wsh(sortedmulti(…)) or wsh(or_d(…)), for backup and other wallets
 let psbt = spend::build_spend(&mut wallet, policy.delays(), spend::Path::Heir, |b| { /* recipients, fee */ })?;
 HolderKey::from_secret_str(&phrase)?.sign(&mut psbt)?; // one holder approves with their recovery phrase (test networks only)
 let tx = spend::finalize(&wallet, &signed_psbt)?;     // refuses if too early or not enough approvals
@@ -104,7 +108,7 @@ Each coin's delay clock starts when that coin confirms. A **check-in** spends ev
   - `checkin::build_checkin` drains every confirmed coin to one new change address through the 2-of-3 path, and marks the PSBT with a proprietary field (`satkeep`/`checkin`) that other software ignores. Unconfirmed coins are left out.
   - `checkin::check_checkin` refuses a check-in that leaves out any confirmed coin, spends an unconfirmed one, pays anywhere but one Savings address, uses the heir path, or pays a network fee above the ceiling ([Fees](#fees)). `build_checkin` refuses one whose fee rate would.
   - The CLI runs the check again at `sign` and at `broadcast`, so a coin that confirmed after the check-in was built gets it refused.
-- **Why it can't be the heir path.** The check-in's sequence carries no delay, so the heir leaf can't be satisfied. HEIR alone can't approve it even when its path is open, and the network agrees (CSV fails). The tests check both.
+- **Why it can't be the heir path.** The check-in's sequence carries no delay, so the heir path can't be satisfied. HEIR alone can't approve it even when its path is open, and the network agrees (CSV fails). The tests check both.
 
 ### The payment rule: payments count as check-ins
 
@@ -153,8 +157,8 @@ let restored = backup::restore_kit(&backup::kit::read(&kit_pdf)?, &mut device)?;
 
 **What we found.** When BDK 3.2.0 finalizes a PSBT, it gives miniscript 12.3.7 three satisfiers: the PSBT itself, a height check and an age check. miniscript combines them with **OR** (`impl_tuple_satisfier` in `miniscript/src/miniscript/satisfy.rs`), which goes wrong in two directions.
 
-1. **Sequence without age** (found in part 1). If the input's sequence matches a leaf's delay, the PSBT satisfier says yes, however young the coin. BDK finalizes a HEIR-alone spend too early (and did the same for the card-only path while it existed), and the network rejects it with `non-BIP68-final`.
-2. **Age without sequence** (found while testing the check-in). Once the coin is old enough, BDK's age check says yes even when the input's sequence carries no delay. BDK then finalizes through a delayed leaf, for example HEIR alone signing a check-in, and the network rejects it because `OP_CHECKSEQUENCEVERIFY` fails.
+1. **Sequence without age** (found in part 1). If the input's sequence matches a path's delay, the PSBT satisfier says yes, however young the coin. BDK finalizes a HEIR-alone spend too early (and did the same for the card-only path while it existed), and the network rejects it with `non-BIP68-final`.
+2. **Age without sequence** (found while testing the check-in). Once the coin is old enough, BDK's age check says yes even when the input's sequence carries no delay. BDK then finalizes through a delayed path, for example HEIR alone signing a check-in, and the network rejects it because `OP_CHECKSEQUENCEVERIFY` fails.
 
 BDK's own code has a `// TODO: test >= / >` beside its age check.
 
@@ -162,7 +166,7 @@ BDK's own code has a `// TODO: test >= / >` beside its age check.
 
 **The fix.**
 - `spend::check_delays` covers the first case. It compares each input's sequence-required delay with the coin's confirmations as of the next block, and returns `Error::TooEarly` if the coin is too young. Time-based delays are refused outright. `spend::build_spend` and `spend::finalize` both run it. Where BDK only knows an upper bound for a coin's confirmation height, the computed age can only come out too young, never too old.
-- `spend::finalize` covers the second case. It no longer uses BDK's finalizer: it uses miniscript's `PsbtExt::finalize_mut`, whose only satisfier is the PSBT. A delayed leaf is then used only when the input's sequence commits to that delay.
+- `spend::finalize` covers the second case. It no longer uses BDK's finalizer: it uses miniscript's `PsbtExt::finalize_mut`, whose only satisfier is the PSBT. A delayed path is then used only when the input's sequence commits to that delay.
 
 Together, these match the network's rule. Tests check the boundary exactly: refused at N − 1 confirmations, accepted at N.
 
@@ -170,7 +174,7 @@ Together, these match the network's rule. Tests check the boundary exactly: refu
 - `library_refuses_to_build_an_heir_spend_one_block_early`: the library refuses one block early and builds one block later.
 - Every forbidden-path test requires both a library refusal and a node rejection.
 - `a_check_in_can_only_use_the_two_of_three_path`: with the heir path open, HEIR alone can't finalize a check-in, and the node rejects a hand-built attempt. With BDK's finalizer, this test failed.
-- Two tests pin BDK's behaviour, so we notice if it ever changes: `bdk_alone_would_finalize_an_early_delayed_spend` and `bdk_alone_would_finalize_a_delayed_leaf_whose_sequence_has_no_delay`.
+- Two tests pin BDK's behaviour, so we notice if it ever changes: `bdk_alone_would_finalize_an_early_delayed_spend` and `bdk_alone_would_finalize_a_delayed_leaf_whose_sequence_has_no_delay`. Both run in both shapes: BDK behaves the same in P2WSH as it did in Taproot.
 
 ## Questions for the reviewer
 
@@ -196,6 +200,7 @@ Open questions from a pre-review read of this crate, for the outside Bitcoin rev
      - Should one check-in sweep at most so many coins, and do the rest later or in a second transaction?
      - Should Satkeep warn early, while fees are low, instead of waiting until a check-in is due?
    - **Related:** the fee ceiling on check-ins and moves ([Fees](#fees)).
+4. **P2WSH or Taproot for Savings with a beneficiary?** Brief 3.43 chose P2WSH ahead of the review, so today's Satochip cards can sign it. The costs: every Savings payment shows the heir path and its delay, and SegWit v0 signatures don't prove input amounts by themselves, which `check_inputs` covers. The Taproot version stays tested, so it can come back. See [`docs/savings-segwit-heir.md`](../../docs/savings-segwit-heir.md), Section 10.
 
 ## Assumptions
 
@@ -231,17 +236,30 @@ Every assumption about policy, timelocks, fees or signing in this crate, per the
 
 ### Script type and keys
 
-- **P2WSH for Savings with no beneficiary**, as `wsh(sortedmulti(2, …))`, for the widest exit (see [Why two formats](#why-two-formats)). Everything below about Taproot is about Savings with a beneficiary.
-- **Taproot.** Only the leaf actually used is revealed on-chain, so everyday 2-of-3 spends don't reveal the inheritance path. With two leaves, both sit at depth 1.
-- **No key-path spend.** The internal key is an extended key whose public key is BIP 341's NUMS point H (`0250929b…3ac0`). Nobody can know its private key at any index.
-  - **Chain code.** SHA256 of the public keys of every key in the tap tree, in **tree order**: PHONE, DEVICE, HELPER (the 2-of-3 leaf), then HEIR if there is one. A key that appears twice counts twice. So adding a beneficiary changes the internal key, and every address.
-  - **Why the chain code matters.** Because it differs per wallet, different wallets don't share an internal key, and anyone with the descriptor's public keys can recompute it.
-  - **Liana compatibility.** This is Liana's convention exactly (`unspendable_internal_key`), so Liana recognises the key as unspendable and imports the wallet with a beneficiary. Tests pin the algorithm to Liana's published test vectors, and the exit drill checks Liana accepts the descriptor itself. Whether Liana accepts Savings with no beneficiary is recorded by the exit drill.
-- **⚠️ Every Savings address changed when this was fixed.** Earlier versions hashed the keys in role order (PHONE, DEVICE, DEVICE_R, HELPER, HEIR). Liana v15.0 read that internal key as a real, spendable key and refused the descriptor: "Descriptor is not compatible with a Liana spending policy."
-  - Switching to tree order changed the internal key, and with it every Savings address.
-  - **Wallets made by older versions must be recreated.** That includes any `~/.satkeep` test wallet and the demo wallet. Their coins stay spendable by those old descriptors, and they're only on test networks.
-- **⚠️ Removing the card-only path changed every Savings address again.** Wallets made with DEVICE_R can't be opened by this version; the CLI says so. Test networks only.
+- **P2WSH for both shapes** (brief 3.43): `wsh(sortedmulti(2, …))` with no beneficiary, `wsh(or_d(multi(2, …), and_v(v:pkh(HEIR), older(N))))` with one. See [Why these formats](#why-these-formats).
+- **With a beneficiary, the keys are in a fixed order,** PHONE, DEVICE, HELPER, because `multi` inside a larger script can't be sorted. The descriptor records the order, so every tool that imports it derives the same addresses.
+- **HEIR is a key hash (`pkh`)**, not a key, in the script. That makes every 2-of-3 spend 2.5 vB smaller, and shows HEIR's key only if HEIR claims.
+- **The script is checked** with rust-miniscript: sane, non-malleable, a signature on every path, within resource limits, no mixed timelocks and no repeated keys. It's 138 bytes at the default heir delay (`policy.rs`, `the_p2wsh_heir_script_is_sane_non_malleable_and_needs_a_signature`).
+- **⚠️ Every address of Savings with a beneficiary changed with brief 3.43.** Wallets made by earlier versions with a beneficiary were Taproot. The CLI refuses them with a message to make a new wallet. Test networks only.
 - Keys must be test-network extended public keys (`tpub`). Mainnet keys and a mainnet `Network` are both refused.
+
+#### The Taproot version (unused)
+
+`SavingsPolicy::new_taproot` (or `with_heir_shape(…, HeirShape::Taproot)`) still builds Milestone 1's Taproot shape. Nothing in the CLI, the restore tool or the backup uses it. The library's path, move and check-in tests run in both shapes, so it keeps working if the outside review prefers it.
+
+```text
+tr(UNSPENDABLE/<0;1>/*,
+   { multi_a(2, PHONE/<0;1>/*, DEVICE/<0;1>/*, HELPER/<0;1>/*),
+     and_v(v:pk(HEIR/<0;1>/*), older(61320)) })
+```
+
+- **Only the leaf used is revealed** on-chain, so an everyday 2-of-3 spend doesn't reveal the heir path. With two leaves, both sit at depth 1.
+- **No key-path spend.** The internal key is an extended key whose public key is BIP 341's NUMS point H (`0250929b…3ac0`). Nobody can know its private key at any index.
+  - **Chain code.** SHA256 of the public keys of every key in the tap tree, in **tree order**: PHONE, DEVICE, HELPER (the 2-of-3 leaf), then HEIR. A key that appears twice counts twice.
+  - **Why the chain code matters.** Because it differs per wallet, different wallets don't share an internal key, and anyone with the descriptor's public keys can recompute it.
+  - **Liana compatibility.** This is Liana's convention exactly (`unspendable_internal_key`), so Liana recognises the key as unspendable. Tests pin the algorithm to Liana's published test vectors. An earlier version hashed the keys in role order, and Liana v15.0 refused it as a spendable key.
+- Plain Savings has no Taproot version: `new_taproot` refuses keys with no HEIR (`Error::TaprootNeedsHeir`).
+- A move is checked against the shape the signer's own settings give, never the PSBT's: a move built to the Taproot wallet is refused when the settings say P2WSH (`tests/migrate.rs`).
 
 ### Recovery phrases and derivation
 
@@ -267,7 +285,7 @@ Assumptions, to settle with the outside reviewer:
 
 - **`spend::check_inputs`:** every input must be one of the wallet's own unspent coins, with the amount and script the wallet has on record; a P2WSH coin must come with its whole previous transaction (`non_witness_utxo`), which must hash to the input's txid and hold that same output; and a P2WSH witness script must hash to the coin's script.
 - **Why the previous transaction:** hardware signers (Trezor among them) have required it since the 2020 SegWit fee issue, and it lets a signer without the wallet database check the amount itself. Satkeep's own payments and moves always include it (`tests/inputs.rs`). `check_checkin`, `check_move` and the CLI's `sign` and `broadcast` all run it.
-- **Why:** a SegWit v0 signature (P2WSH Savings) commits only to the amount of the input it signs. A PSBT that understated another input could show a tiny fee while the real one burns most of the coins. Taproot signatures commit to every input's amount, so there a lie only breaks the signatures, but the check runs for both shapes.
+- **Why:** a SegWit v0 signature (every Savings coin, since brief 3.43) commits only to the amount of the input it signs. A PSBT that understated another input could show a tiny fee while the real one burns most of the coins. Taproot signatures commit to every input's amount, which is why this didn't matter for the old beneficiary shape; now it protects payments, check-ins, moves and the heir's claim alike.
 - **A signature on every input:** the CLI's `sign` also refuses unless the key added a signature to every input, so a PSBT that simply hides a coin from one holder is refused. That proves a signature was added, not that each one is usable (a forged key path could still draw a useless one); what protects the value is `check_inputs`. Found by the security reviews of the P2WSH change; `tests/inputs.rs` and the CLI's `tests/approve.rs` pin both.
 - **Not checked yet:** the transaction's lock time and version aren't shown at `sign`. A far-future lock time would only make an approved payment impossible to send, not move value.
 
@@ -293,7 +311,7 @@ Assumptions, to settle with the outside reviewer:
 - `export_descriptor()` returns the public descriptor with `<0;1>` and its checksum. `export_receive_and_change()` returns separate receive and change descriptors.
 - Neither contains private keys, but both reveal every Savings address and balance, so treat them as private.
 - Bitcoin Core reads the export and derives exactly the addresses BDK hands out (`tests/export.rs`).
-- **Leaving without Satkeep:** Savings with no beneficiary exports as `wsh(sortedmulti(2, …))`: Bitcoin Core 31.1 alone derives its addresses and spends it with 2 of 3, and the export matches what Sparrow's own descriptor parser accepts. Savings with a beneficiary: Liana v15.0 and Bitcoin Core 31.1 alone each spend through both paths on regtest and refuse the heir spend one block early. See the [exit drill](../../docs/exit-drill.md).
+- **Leaving without Satkeep:** Savings with no beneficiary exports as `wsh(sortedmulti(2, …))`: Bitcoin Core 31.1 alone derives its addresses and spends it with 2 of 3, and the export matches what Sparrow's own descriptor parser accepts. Savings with a beneficiary, `wsh(or_d(…))`: Liana v15.0 and Bitcoin Core 31.1 alone each spend through both paths on regtest and refuse the heir spend one block early, and Sparrow's parser refuses it. See the [exit drill](../../docs/exit-drill.md).
 
 ## Not yet verified
 
@@ -331,18 +349,20 @@ $env:BITCOIND_EXE="C:\Program Files\Bitcoin\daemon\bitcoind.exe"; cargo test -- 
 | --- | --- |
 | `src/checkin.rs` (unit) | The check-in interval and margin rules; the payment rule's window must fit inside the interval, and the defaults mean coins older than 43,800 blocks. The default interval fits the heir delay: 17,520 blocks for the minimum 26,280, 31,240 for 40,000, and 52,560 from 61,320 up; it's refused when the heir delay is no longer than the margin. A chosen interval that doesn't fit, such as a yearly one with the minimum heir delay, is still refused. |
 | `src/spend.rs` (unit) | The fee ceiling: exactly the ceiling passes and 1 sat more is refused, by amount and by percentage; outputs above the inputs pay no fee and can't overflow the sum; a zero ceiling or a percentage outside 1 to 100 is refused. Reading the path from the input sequences. |
-| `src/policy.rs` (unit) | Reading the rules back out of the descriptor matches a rule written independently, in both shapes. Checked for all 16 combinations of the four keys, at ages around the heir delay and at the 65,535-block cap. No single key but HEIR ever spends; without a beneficiary nothing opens with time. A HEIR key needs a delay and the other way round. The internal key matches Liana v15.0's published test vectors, and adding an heir changes it. |
+| `src/policy.rs` (unit) | Reading the rules back out of the descriptor matches a rule written independently, in both shapes. Checked for all 16 combinations of the four keys, at ages around the heir delay and at the 65,535-block cap. No single key but HEIR ever spends; without a beneficiary nothing opens with time. A HEIR key needs a delay and the other way round. The P2WSH script is 138 bytes and sane, non-malleable and needs a signature on every path. The Taproot version's internal key matches Liana v15.0's published test vectors, and adding an heir changes it. Plain Savings has no Taproot version. |
 | `src/holder.rs` (unit) | A phrase round-trips, and BIP39's public test phrase gives the account key BIP86 publishes for it. A bad checksum, 11 or 24 words, an old `tprv` key and garbage are all refused without repeating their input. A phrase is spotted in text however it's split up. |
 | `src/backup/tests.rs` (unit) | The backup alone shows only its date and device ids: no phrase word or setup text is in it. The right device with its PIN restores the same 12 words, keys and setup. A wrong device is refused before it's asked anything; a device without its PIN unlocks nothing; wrong PINs block it for good. Replacing the device locks the backup to the new one only, and the old device still opens an old copy (the limit, pinned). Changing any single byte, the date included, stops it opening; cut-short, padded and garbage files are refused; a contact entry is never opened by a device. No error repeats the phrase. |
 | `tests/backup.rs` | A phone key restored from its backup approves a regtest 2-of-3 spend with the helper. A key restored from another wallet's backup adds no signature, and the spend can't be finalized. |
-| `tests/allowed_paths.rs` | Any 2 of 3 spends on regtest in both shapes, and HEIR alone at exactly its delay, each through the expected leaf |
-| `tests/forbidden_paths.rs` | Each forbidden case, tried through every leaf the wallet has, is refused by Satkeep **and** rejected by the node: PHONE, DEVICE or HELPER alone even after the heir delay; HEIR alone or with any one other key before it; signing a shorter sequence to skip the delay. Without a beneficiary: any single key at any age, an heir path refused, and a long sequence buying nothing. |
-| `tests/migrate.rs` | Adding a beneficiary moves every coin in one 2-of-3 transaction, and HEIR then spends from the new wallet at its delay. One key alone can't approve a move. Checked against the wallet the settings say, a move is refused if it goes to a wallet with a different HEIR key or a shorter heir delay (whether its marker owns up or claims the right one), has one extra output (to someone else, or back as change), pays elsewhere, names a different HEIR, isn't marked, goes to a wallet with different keys, or leaves out a confirmed coin. An heir delay below the minimum, or one too short for the new wallet's chosen check-ins, is refused in the settings, in building and in checking. With no interval chosen, a move to the minimum 26,280-block heir delay goes through, with check-ins every 17,520 blocks. A fee above the ceiling is refused, from a fee-rate typo or an output edited down. Changing the beneficiary works the same way. |
+| `tests/allowed_paths.rs` | Any 2 of 3 spends on regtest in both shapes, and HEIR alone at exactly its delay, each through the expected path |
+| `tests/forbidden_paths.rs` | Each forbidden case, tried through every path the wallet has, is refused by Satkeep **and** rejected by the node: PHONE, DEVICE or HELPER alone even after the heir delay; HEIR alone or with any one other key before it; signing a shorter sequence to skip the delay. Without a beneficiary: any single key at any age, an heir path refused, and a long sequence buying nothing. |
+| `tests/migrate.rs` | Adding a beneficiary moves every coin in one 2-of-3 transaction, and HEIR then spends from the new wallet at its delay. One key alone can't approve a move. Checked against the wallet the settings say, a move is refused if it goes to a wallet with a different HEIR key or a shorter heir delay (whether its marker owns up or claims the right one), has one extra output (to someone else, or back as change), pays elsewhere, names a different HEIR, isn't marked, goes to a wallet with different keys, or leaves out a confirmed coin. An heir delay below the minimum, or one too short for the new wallet's chosen check-ins, is refused in the settings, in building and in checking. With no interval chosen, a move to the minimum 26,280-block heir delay goes through, with check-ins every 17,520 blocks. A fee above the ceiling is refused, from a fee-rate typo or an output edited down. Changing the beneficiary works the same way. A move built to the Taproot wallet is refused when the settings say P2WSH. |
 | `tests/payment_rule.rs` | With the rule, a payment from one young coin also spends the old coin due for a refresh, with change back to Savings. When the old coin would have reached the heir delay, HEIR alone is refused, and HEIR opens the change at exactly the heir delay from the payment. With the setting off, the same payment leaves the old coin alone, and HEIR opens it on time. Without hand-picking, every due coin goes in. The heir path and Savings with no beneficiary are never affected. |
 | `tests/checkin.rs` | A check-in restarts the heir delay for the new coin, to the block. A check-in that leaves out a confirmed coin (one that confirmed later, or one hand-picked) is refused, as is one that pays out or uses the heir path. A fee above the ceiling is refused: a 5,000 sat/vB typo when building, a signed check-in whose output was edited down when checking, and 1,000 sat/vB on a 0.01 BTC wallet by the 5% rule; a raised ceiling lets it through. An unconfirmed incoming coin neither blocks a check-in nor joins it, and one that tries to spend it is refused. HEIR or DEVICE alone can't approve a check-in even with the heir path open. Savings with no beneficiary has no check-in. |
 | `tests/default_delays.rs` | The real 61,320-block heir delay opens at exactly that many confirmations (ignored by default) |
 | `tests/export.rs` | Bitcoin Core derives the same addresses from the export, in both shapes |
 | `tests/harness.rs` | The harness's hand-built spends are valid when they have enough signatures, so a rejection elsewhere is the policy's doing |
+
+The tests of Savings with a beneficiary in `allowed_paths`, `forbidden_paths`, `migrate` and `checkin` run twice, as `p2wsh` and `taproot` (the `in_both_shapes!` macro in `tests/common`), so the unused Taproot version stays tested.
 
 Keys are generated in memory for each test and never printed, logged or written to disk. While mining, the harness moves each throwaway node's clock forward 10 minutes per block (`setmocktime`). Without that, a node refuses blocks mined thousands per second once their timestamps run 2 hours ahead.
 

@@ -32,7 +32,7 @@ It's a developer tool: its wording isn't product copy.
 
 - **Two descriptors per Savings wallet,** receive and change, each with PHONE's `tprv` in place of its `tpub`. The other keys stay public.
 - **A rescan** from each wallet's birthday block (`timestamp` = that block's time).
-- **Active descriptors:** only the newest wallet of each shape is active, since Core keeps one per address type. Earlier ones are still watched and spendable.
+- **Active descriptors:** Core keeps one active descriptor per address type. Both Savings shapes are P2WSH (since brief 3.43), so only the newest wallet is active, the one new coins go to. Earlier ones are still watched and spendable.
 - **An encrypted wallet:**
   - **The passphrase** is asked for twice on standard input. They must match, and it can't be empty.
   - **The import:** the wallet is created with that passphrase, unlocked for at most 60 seconds around the import, and locked again afterwards.
@@ -47,12 +47,12 @@ An heir has their own key (HEIR) and the kit, but not the second key. So `heir` 
 - **The heir's 12 words** come from a key file (`--key-file`) or standard input (`--key-stdin`), as `satkeep sign` takes keys. They're never taken on the command line and never printed back. A file with anything but 12 English BIP39 words is refused, without repeating it.
 - **It's marked UNVERIFIED.** Every output starts by saying so: without the second key nobody can check the plain setup against the locked copy, so someone with the cloud account could have changed it (docs/restore-tool.md, threat 7.2).
 - **What limits the harm:** the heir's key can only ever sign for wallets that contain it.
-- **Which wallets it exports, for Liana:** only Savings wallets that have exactly one Taproot leaf where HEIR alone spends after a block delay, `and_v(v:pk(HEIR),older(N))`. HEIR's key must match on fingerprint, path and `tpub`.
+- **Which wallets it exports, for Liana:** only Savings wallets with exactly one path where HEIR alone spends after a block delay: `and_v(v:pkh(HEIR),older(N))` as the second branch of P2WSH's `or_d`, or, in kits made before brief 3.43, a Taproot leaf `and_v(v:pk(HEIR),older(N))`. HEIR's key must match on fingerprint, path and `tpub`.
   - **Why so strict:** a changed setup can't make the tool claim the heir can move coins alone when HEIR is only in a 2-of-3, or shares the delayed path with someone else.
-  - **Not offered,** with the reason given: a wallet that holds HEIR's key without such a leaf, or whose delay is time-based.
+  - **Not offered,** with the reason given: a wallet that holds HEIR's key without such a path, or whose delay is time-based. The tests try both shapes.
   - **If nothing can be offered,** it says so plainly and exports nothing.
 - **For each wallet,** it shows the heir delay in blocks and roughly in hours, days or months, and says the heir can only move coins that haven't moved for at least that long.
-  - **Where the delay comes from:** N in that heir leaf, which is what the coins follow.
+  - **Where the delay comes from:** N in that heir path, which is what the coins follow.
   - **If the setup lists a different delay,** it says so.
 - **The raw backup is refused:** it has no plain setup, and the heir can't unlock the locked one.
 - **The key file or stdin** is read up to 4 KiB, into a buffer sized for that up front, so it never grows and leaves a copy behind. A larger file is refused.
@@ -72,7 +72,7 @@ An heir has their own key (HEIR) and the kit, but not the second key. So `heir` 
 ## Which app
 
 After unlocking, `core`, `liana` and `sparrow` all say which app suits each Savings wallet:
-- **Liana** for the wallet with a beneficiary (the Taproot shape);
+- **Liana** for the wallet with a beneficiary (any wallet with a delayed path; Sparrow can't read one);
 - **Sparrow** for the one without (the plain 2 of 3);
 - **Bitcoin Core** (`core`), always offered for experts, works for both.
 
