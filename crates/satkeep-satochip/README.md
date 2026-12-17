@@ -2,7 +2,7 @@
 
 A Satochip card as DEVICE, the second key of a Satkeep Savings wallet, over a USB card reader (PC/SC). Test cards and test networks only.
 
-- **Step 2 (this crate):** DEVICE's key, and ECDSA signing for **plain Savings only** (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI. Savings with a beneficiary is left out: today it's Taproot, which needs Schnorr, and the test cards' applet (v0.12) has none (step 1, below). Brief 3.43 moves it to P2WSH (`docs/milestone-3.md`, Part A, step 3); once that's built, the card signs it with ECDSA too.
+- **Step 2 (this crate):** DEVICE's key, and ECDSA signing for **plain Savings only** (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI. Savings with a beneficiary is left out for now. Since brief 3.43 it's P2WSH too (`wsh(or_d(…))`, `docs/savings-segwit-heir.md`), signed with ECDSA, which the test cards' applet (v0.12) can do. The card isn't enabled for it yet: that's the next step (`docs/milestone-3.md`, Part A, step 3), with its own tests. Until then the card refuses it by the wallet's rules (it has a HEIR), not by descriptor type, and nothing is sent to the card.
 - **Step 1 (findings):** what the cards can do, from Satochip's source and from Brent's test card, further down.
 
 ## Step 2: what the crate does
@@ -155,7 +155,7 @@ Step 1 answered four questions before any signing code depended on the card:
 2. Does the authenticity check pass, using Satochip's certificate?
 3. Can the card sign what Savings needs?
    - ECDSA, for plain Savings (`wsh(sortedmulti(2,…))`).
-   - Schnorr with an untweaked key, for a Taproot script-path spend (Savings with a beneficiary, the `multi_a` leaf).
+   - Schnorr with an untweaked key, for a Taproot script-path spend (Savings with a beneficiary as it was until brief 3.43, the `multi_a` leaf; it's P2WSH with ECDSA now).
 4. What are the PIN rules?
 
 Each answer has two parts:
@@ -167,10 +167,10 @@ Each answer has two parts:
 **Brent's cards ship with applet v0.12-0.5.**
 - That's before Satochip added Schnorr signing (v0.14). On the test card, both Schnorr commands were refused as unknown instructions (`0x6D00`).
 - **These cards can sign plain Savings,** SegWit `wsh(sortedmulti(2,…))` with ECDSA. The test card made a valid ECDSA signature with DEVICE's key at `m/87'/1'/0'`.
-- **They can't sign Savings with a beneficiary,** the Taproot shape. Following `docs/milestone-3.md` ("If it can't, stop and report"), **the Taproot shape stops here for these cards.**
+- **They couldn't sign Savings with a beneficiary as it was then,** the Taproot shape, which needs Schnorr. Following `docs/milestone-3.md` ("If it can't, stop and report"), **the Taproot shape stopped here for these cards.**
 - Plain Savings with this card can go on to Part A, step 2.
 - **Upgrading the test card's applet** to v0.16 was planned (`applet-upgrade-plan.md`), and **stopped at gate 0 on 16 December 2026:** Satochip says its production cards are locked. Nothing was run on any card.
-- **Brief 3.43 (16 December 2026)** moved Savings with a beneficiary from Taproot to P2WSH, which these cards can sign with ECDSA (`docs/milestone-3.md`, Part A, step 3).
+- **Brief 3.43 (16 December 2026)** moved Savings with a beneficiary from Taproot to P2WSH (merged in #47), which these cards can sign with ECDSA. Enabling the card for it is Part A, step 3 (`docs/milestone-3.md`).
 
 ### Satochip's answers (16 December 2026)
 
@@ -274,7 +274,7 @@ What Satochip told Brent in reply to gate 0 of the upgrade plan. **These are Sat
 - **Untweaked Schnorr:** refused with `0x6D00`, "instruction not supported".
 - **Tweaked Schnorr (key path):** also refused with `0x6D00`.
 
-v0.12 has no Schnorr commands at all: the probe's checks (the staged key, the BIP340 signature, the BIP341 tweak) never got that far. **So Savings with a beneficiary can't use this card as it stands,** and the Taproot shape stops here for these cards (`docs/milestone-3.md`). See the conclusion at the top, and `applet-upgrade-plan.md`.
+v0.12 has no Schnorr commands at all: the probe's checks (the staged key, the BIP340 signature, the BIP341 tweak) never got that far. **So Savings with a beneficiary, then Taproot, couldn't use this card,** and the Taproot shape stopped here for these cards (`docs/milestone-3.md`). Since brief 3.43 it's P2WSH, signed with ECDSA, which this card can do. See the conclusion at the top, and `applet-upgrade-plan.md`.
 
 #### 4. PIN rules
 

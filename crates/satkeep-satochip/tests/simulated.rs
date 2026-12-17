@@ -191,7 +191,8 @@ fn a_wallet_with_a_beneficiary_is_refused_for_now() {
     let unsigned = psbt.clone();
     let mut session = unlocked(card);
     let before = session.transport().commands().len();
-    let err = session.sign(&savings.policy, &mut psbt).expect_err("Taproot");
+    assert!(savings.policy.export_descriptor().starts_with("wsh(or_d("), "the P2WSH beneficiary shape");
+    let err = session.sign(&savings.policy, &mut psbt).expect_err("a wallet with a beneficiary");
     assert!(matches!(err, Error::NotPlainSavings), "{err}");
     assert_eq!(psbt, unsigned);
     assert_eq!(session.transport().commands().len(), before, "nothing was sent to the card");

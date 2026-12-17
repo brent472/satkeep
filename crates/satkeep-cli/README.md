@@ -144,7 +144,7 @@ satkeep sign --psbt pay.psbt --ledger     # the Ledger shows the payment; approv
 
 ## A Satochip card as DEVICE
 
-DEVICE can be a Satochip card on a USB card reader. This is Milestone 3, Part A, step 2: **Savings without a beneficiary only**, for now, since the test cards can't sign the beneficiary shape. How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md).
+DEVICE can be a Satochip card on a USB card reader. This is Milestone 3, Part A, step 2: **Savings without a beneficiary only**, for now. Savings with a beneficiary is P2WSH with ECDSA since brief 3.43, which the test cards can sign, but the card isn't enabled for it yet (the next step). How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md).
 
 ```text
 satkeep card-key                          # type the card's PIN; use the key as --device

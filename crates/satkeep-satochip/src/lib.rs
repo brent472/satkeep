@@ -1,7 +1,9 @@
 //! A Satochip card as DEVICE, the second key of a Satkeep Savings wallet.
 //! Test networks only. **Plain Savings only** (`wsh(sortedmulti(2,…))`,
-//! ECDSA): Savings with a beneficiary needs Schnorr signing, which the test
-//! cards' applet (v0.12) doesn't have. See this crate's README.
+//! ECDSA), for now. Since brief 3.43, Savings with a beneficiary is P2WSH
+//! too and signed with ECDSA, which the test cards' applet (v0.12) can do,
+//! but the card isn't enabled for it yet: that's the next step, with its
+//! own tests. See this crate's README.
 //!
 //! Over PC/SC (a USB card reader), in three steps:
 //!
@@ -125,8 +127,8 @@ pub enum Error {
     #[error("Satkeep can't use a card for this wallet: it's for test networks only")]
     Mainnet,
     #[error(
-        "a card can sign only Savings without a beneficiary for now: this card can't sign the \
-         beneficiary shape (it needs Schnorr signing)"
+        "a card can sign only Savings without a beneficiary for now: signing Savings with a \
+         beneficiary with a card isn't enabled yet"
     )]
     NotPlainSavings,
     #[error("this Savings wallet's DEVICE key isn't from this card (fingerprint {0}); is it the right card?")]
@@ -423,12 +425,20 @@ impl<T: Transport> Card<T> {
     }
 }
 
-/// Refuses a wallet a card can't sign for: one on mainnet (Satkeep makes
-/// none, but this doesn't rely on it), or Savings with a beneficiary
-/// (Taproot). For checking before looking for a card.
+/// Refuses a wallet a card isn't enabled for: one on mainnet (Satkeep makes
+/// none, but this doesn't rely on it), or Savings with a beneficiary. For
+/// checking before looking for a card.
+///
+/// The beneficiary check is by the wallet's rules (`has_heir`), not its
+/// descriptor type: since brief 3.43 both shapes are P2WSH. The card could
+/// sign the beneficiary shape with ECDSA; it isn't enabled for it until the
+/// step that adds it, with its own tests. Anything but P2WSH is refused too.
 pub fn check_policy(policy: &SavingsPolicy) -> Result<(), Error> {
     if policy.network() == Network::Bitcoin {
         return Err(Error::Mainnet);
+    }
+    if policy.has_heir() {
+        return Err(Error::NotPlainSavings);
     }
     match policy.descriptor() {
         Descriptor::Wsh(_) => Ok(()),
