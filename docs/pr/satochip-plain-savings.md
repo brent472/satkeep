@@ -2,7 +2,7 @@
 
 **Stacked on #42** (the findings): this PR's base is `satochip/findings`, so the diff shows only step 2. Once #42 is merged, the base becomes `main`.
 
-The new crate `satkeep-satochip` makes a Satochip card on a USB reader (PC/SC) the DEVICE key of **plain Savings only**: `wsh(sortedmulti(2,…))` with ECDSA. The CLI gets `satkeep card-key` and `satkeep sign --card`. **Taproot (Savings with a beneficiary) is left out** until the card question is settled: the test cards' v0.12 applet has no Schnorr signing. Test networks only. No card was touched while writing this.
+The new crate `satkeep-satochip` makes a Satochip card on a USB reader (PC/SC) the DEVICE key of **plain Savings only**: `wsh(sortedmulti(2,…))` with ECDSA. The CLI gets `satkeep card-key` and `satkeep sign --card`. **Savings with a beneficiary is left out:** today it's Taproot, and the test cards' v0.12 applet has no Schnorr signing. Satochip has since confirmed shop cards are locked (#42), and brief 3.43 moves that shape to P2WSH (Part A, step 3, its own PR from `main`); the card signs it after that. Test networks only. No card was touched while writing this.
 
 ### How it signs
 

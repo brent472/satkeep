@@ -2,7 +2,7 @@
 
 A Satochip card as DEVICE, the second key of a Satkeep Savings wallet, over a USB card reader (PC/SC). Test cards and test networks only.
 
-- **Step 2 (this crate):** DEVICE's key, and ECDSA signing for **plain Savings only** (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI. Savings with a beneficiary (Taproot) is left out until the card question is settled: the test cards' applet (v0.12) has no Schnorr signing (step 1, below).
+- **Step 2 (this crate):** DEVICE's key, and ECDSA signing for **plain Savings only** (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI. Savings with a beneficiary is left out: today it's Taproot, which needs Schnorr, and the test cards' applet (v0.12) has none (step 1, below). Brief 3.43 moves it to P2WSH (`docs/milestone-3.md`, Part A, step 3); once that's built, the card signs it with ECDSA too.
 - **Step 1 (findings):** what the cards can do, from Satochip's source and from Brent's test card, further down.
 
 ## Step 2: what the crate does
@@ -148,7 +148,26 @@ Each answer has two parts:
 - **These cards can sign plain Savings,** SegWit `wsh(sortedmulti(2,…))` with ECDSA. The test card made a valid ECDSA signature with DEVICE's key at `m/87'/1'/0'`.
 - **They can't sign Savings with a beneficiary,** the Taproot shape. Following `docs/milestone-3.md` ("If it can't, stop and report"), **the Taproot shape stops here for these cards.**
 - Plain Savings with this card can go on to Part A, step 2.
-- **Upgrading the test card's applet** to Satochip's latest (v0.16) is being looked into, as a plan first (`applet-upgrade-plan.md`). Nothing is installed until Brent approves it, and his other two cards are never touched.
+- **Upgrading the test card's applet** to v0.16 was planned (`applet-upgrade-plan.md`), and **stopped at gate 0 on 16 December 2026:** Satochip says its production cards are locked. Nothing was run on any card.
+- **Brief 3.43 (16 December 2026)** moved Savings with a beneficiary from Taproot to P2WSH, which these cards can sign with ECDSA (`docs/milestone-3.md`, Part A, step 3).
+
+### Satochip's answers (16 December 2026)
+
+What Satochip told Brent in reply to gate 0 of the upgrade plan. **These are Satochip's statements, not checked on a card here.**
+
+1. **Production cards are locked.** Satochip manages their GlobalPlatform keys, so the card's owner can't replace the applet. So the upgrade plan stopped for Brent's cards, and **GlobalPlatform's default key is never tried on them.** Satochip's **DIY cards** come unlocked, for development.
+2. **v0.16 is a pre-release.** Shop cards with it are planned for **early 2027**.
+3. **Untweaked Schnorr with a BIP32-derived key works in v0.16,** in three commands in one session:
+   1. `getBIP32ExtendedKey` (`INS 0x6D`) derives the key;
+   2. `INS 0x7C` with **P1 = `0xFF`** (the key just derived) and **P2 = `0x01`** (bypass: no tweak) stages it;
+   3. `INS 0x7B` signs the sighash.
+
+   This matches what the source said (Findings, "Schnorr with an untweaked key"), and is how a v0.16 card would sign a Taproot script path.
+4. **Watch-outs,** which Satkeep would have to handle on a v0.16 card:
+   - **The bypass needs the Nostr policy on, as well as the Schnorr policy.** Both are feature policies the card reports in its status.
+   - **The card signs any hash it's given.** It doesn't see the transaction. (The same as for ECDSA: Findings, "Common to both".)
+   - **One staged key per session.** Staging another key replaces the first, so each coin's key is staged, then signed, before the next.
+5. **No seed made on the card,** in any version. **v0.16 adds `INS_GET_RANDOM` (`0x30`),** random bytes from the card's own generator, which a host could use when making a seed. The seed question stays open (Findings, 5).
 
 ### Findings
 
@@ -265,7 +284,7 @@ The probe doesn't run the tries out, since that would lock the card.
   - The probe does the next best thing: 32 random bytes, made in memory on the PC, handed to the card once through the secure channel, and never shown or kept. Nobody can ever see that card's seed.
   - **Brent's decision (11 December 2026):**
     - **For this test card,** a seed made by the PC is fine.
-    - **The real product still needs a decision,** pending Satochip's answer on making the seed on the card. If the phone made the card's seed at setup, the phone would briefly hold 2 of the 3 Savings keys: its own phone key, and the card's seed until it's handed over and wiped. Together those can move Savings. The brief's rule is that no one key, or one place, can move Savings alone. So this needs Satochip's answer first, then the outside review.
+    - **The real product still needs a decision.** Satochip's answer (16 December 2026): no on-card seed in any version, but v0.16 adds `INS_GET_RANDOM` (`0x30`), the card's own random bytes. If the phone made the card's seed at setup, the phone would briefly hold 2 of the 3 Savings keys: its own phone key, and the card's seed until it's handed over and wiped. Together those can move Savings. The brief's rule is that no one key, or one place, can move Savings alone. So this needs a decision, then the outside review.
 - **The secure channel:**
   - It's required for every command except GET STATUS and the two that open the channel.
   - It uses ECDH on secp256k1, then AES-128-CBC and HMAC-SHA1 with a counter against replays.
@@ -273,7 +292,7 @@ The probe doesn't run the tries out, since that would lock the card.
   - It's marked for the outside review, as Part A, step 2 asks.
 - **Networks:** the card doesn't know about networks and will derive any path, mainnet included. **Confirmed on `2f2817b2`:** it derived `m/87'/0'/0'`. Satkeep must refuse a mainnet path before anything reaches the card, as the Ledger code does. That was a public key from a test seed.
 - **2FA:** the card's optional 2FA (an HMAC from a second device for every signature) stays off, as Satochip's setup leaves it.
-- **Updating a card:** shop cards come with the applet installed. Whether Brent's cards can take a newer applet is not known, and needs a question to Satochip if a card turns out too old.
+- **Updating a card:** shop cards come with the applet installed. **Satochip says they're locked** (16 December 2026): the owner can't replace the applet. Only Satochip's DIY cards are unlocked.
 
 ### The steps (on Brent's PC)
 
