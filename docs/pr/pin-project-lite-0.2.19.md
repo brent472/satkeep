@@ -3,7 +3,7 @@
 `pin-project-lite` moves from 0.2.17 to **0.2.19** in `Cargo.lock` and `fuzz/Cargo.lock`. The `deny.toml` entry that allowed the yanked 0.2.17 is removed, as #44 planned.
 
 - **Why:** every release before 0.2.19 is yanked. 0.2.19 came out on 2 December 2026, so it's 14 days old today.
-- **What it is:** a macro-only crate (no build script, no new dependencies). It reaches the build through tokio, via the Ledger code and the node client. We don't use it directly.
+- **What it is:** a macro-only crate (no build script, no new dependencies). It reaches the build through `tokio` and `futures-util`, both via the Ledger code (`async-hwi`). We don't use it directly.
 - **What changed upstream** (its changelog, and a diff of the two crates' `src/`): 0.2.19 only rejects more misuse in the macro's input (`project_replace` together with `PinnedDrop`, a handwritten `Drop` hidden by `cfg`, and an always-unsized type in the `Drop` check). It doesn't change what correct code expands to. Its only other manifest change is a dev-dependency.
 
 ### Checks
