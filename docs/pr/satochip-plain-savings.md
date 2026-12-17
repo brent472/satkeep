@@ -1,6 +1,21 @@
 ## Satochip as DEVICE for plain Savings (Milestone 3, Part A, step 2)
 
-**Stacked on #42** (the findings): this PR's base is `satochip/findings`, so the diff shows only step 2. Once #42 is merged, the base becomes `main`.
+**Based on `main`** now that #42 (the findings) is merged. `main` is merged in, including #46 and #47, which make Savings with a beneficiary P2WSH.
+
+### Fixed for #47: the card refuses Savings with a beneficiary by its rules
+
+#47 makes Savings with a beneficiary P2WSH too. `check_policy` used to tell the two shapes apart by descriptor type (`Descriptor::Wsh(_) => Ok(())`), so after #47 the card would have signed for a wallet with a beneficiary. This PR passed alone but would have failed together with #47.
+- **`check_policy` now refuses any wallet with a HEIR** (`policy.has_heir()`), and anything but P2WSH as before. It's the same assumption #47 fixed in `satkeep-restore`.
+- **The card stays on plain Savings in this PR.** Signing the beneficiary shape (ECDSA, which these cards can do) is the next step, with its own tests.
+- **Tests:**
+  - `a_wallet_with_a_beneficiary_is_refused_for_now` (`simulated.rs`) now asserts the wallet is the P2WSH `wsh(or_d(…))` shape. It is refused with the PSBT unchanged and nothing sent to the card. Its `expect_err("Taproot")` is renamed.
+  - The CLI's `a_wallet_with_a_beneficiary_is_refused_before_looking_for_a_card` (`card.rs`) is unchanged.
+  - With the `has_heir` check taken out, both tests fail; with it, both pass.
+- **Wording:** the error, the crate doc, `check_policy`'s comment and both READMEs no longer say the beneficiary shape needs Schnorr. It's ECDSA now; the card just isn't enabled for it yet. The CLI help already said only "Savings without a beneficiary, for now", so it's unchanged.
+- **Checks after the merge:**
+  - `cargo test --workspace --all-features` on regtest: 38 suites, 301 passed, 0 failed (6 ignored: Speculos and the 61,320-block test).
+  - `cargo clippy -D warnings` passes.
+  - `cargo deny check` passes.
 
 The new crate `satkeep-satochip` makes a Satochip card on a USB reader (PC/SC) the DEVICE key of **plain Savings only**: `wsh(sortedmulti(2,…))` with ECDSA. The CLI gets `satkeep card-key` and `satkeep sign --card`. **Savings with a beneficiary is left out:** today it's Taproot, and the test cards' v0.12 applet has no Schnorr signing. Satochip has since confirmed shop cards are locked (#42), and brief 3.43 moves that shape to P2WSH (Part A, step 3, its own PR from `main`); the card signs it after that. Test networks only. No card was touched while writing this.
 
@@ -57,11 +72,7 @@ The output is public keys and txids only. **Not run yet.**
 
 `getrandom`, `zeroize`, `bitcoin` and `secp256k1` were already in the build. HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin`/libsecp256k1. `fuzz/Cargo.lock` gains the same crates at the same versions.
 
-**`cargo deny check`:** bans, licences and sources **pass**. Advisories **fail, as they do on the base branch without this change:**
-- RUSTSEC-2026-0649, -0650 and -0659 (`serde_json`);
-- yanked `serde`, `serde_core`, `serde_derive` and `pin-project-lite`.
-
-None of the crates this PR adds is flagged. The fix belongs in its own PR.
+**`cargo deny check`:** passes, after merging `main`. (Before, advisories failed on the base branch without this change: RUSTSEC-2026-0649, -0650 and -0659 for `serde_json`, and yanked `serde`, `serde_core`, `serde_derive` and `pin-project-lite`. `main` has since fixed them.) None of the crates this PR adds is flagged.
 
 ### On the test card: passed (16 December 2026)
 
@@ -71,6 +82,14 @@ Brent ran "On the test card" on `2f2817b2`, on regtest. Everything passed, and i
 - **pay2:** a wrong PIN was refused with "4 tries left" and nothing signed; then the right PIN signed.
 
 ### Security review
+
+**The fix for #47 (17 December 2026): none.** An independent review (the `/security-review` method, with its own pass to disprove each candidate, keeping only confidence 8 or higher) read the fix commit, the whole of `satkeep-satochip/src/lib.rs` and the CLI's card call sites. It dismissed:
+- **`has_heir()` false with a HEIR:** the policy's only constructor refuses a HEIR key without a heir delay and the other way round.
+- **Taproot or another non-P2WSH wallet:** still refused after the `has_heir` check, and `new_taproot` never makes a plain wallet.
+- **A plain policy with a PSBT carrying the `or_d` script:** each input's script is rebuilt from the policy at DEVICE's index and must equal the PSBT's `witness_utxo` and `witness_script`, before anything reaches the card.
+- **A signing route that skips `check_policy`:** `Card::sign` is the only public one and calls it first. The CLI calls it before showing the payment.
+- **Previous transactions:** the CLI runs `check_inputs` before contacting the card. That's unchanged.
+- **DEVICE checks, and the PIN and keys:** the key, path, fingerprint, signature and sighash checks are unchanged. Nothing new is printed or logged.
 
 **Gate-0 merge (16 December 2026): none.** The merge from #42 and the wording here change only Markdown (Satochip's answers, the stopped upgrade plan, the beneficiary shape moving to P2WSH); a security review of that diff found nothing in scope. No code changed.
 
