@@ -1,6 +1,10 @@
 # Upgrading the test card's applet to v0.16-0.2: the plan
 
-**Status: approved by Brent on 13 December 2026. Gate 0 next: Brent asks Satochip.** Nothing has been run on the card. Gate 4, the destructive step, still needs Brent's approval again. **Only the test card, `2f2817b2`.** Brent's other two cards are never put on the reader while any of this runs.
+**Status: stopped for Brent's cards, on 16 December 2026, at gate 0.** Satochip answered that its production cards are locked (below), so none of Brent's cards can take a new applet from its owner. **Gates 1 to 4 are never run on them, and the default key is never tried on any of them**: not on the test card `2f2817b2`, and not on Brent's other two cards. Nothing was ever run on a card for this plan.
+
+The plan stays here as a record, and for Satochip's **DIY cards**, which Satochip says come unlocked for development. Using one would be a new decision, with a card bought for it; it doesn't change anything for Brent's cards.
+
+(It was approved by Brent on 13 December 2026, for the test card only, with gate 4 needing his approval again.)
 
 **Why:** Brent's cards run applet v0.12-0.5, which has no Schnorr signing. So they can't sign Savings with a beneficiary, the Taproot shape (README, "Conclusion"). Satochip's latest applet, v0.16-0.2, has untweaked Schnorr. Upgrading the **test card** would show whether the Taproot shape works with a Satochip at all. It wouldn't make Brent's other cards, or shop cards, able to do it.
 
@@ -49,6 +53,17 @@ Brent asks Satochip, from his own email, three questions:
 3. Can new shop cards come with v0.16, and with the seed made on the card? This is the seed question from the README.
 
 **If Satochip says the cards are locked: stop.** Nothing is tried on the card.
+
+#### Satochip's answer (16 December 2026): locked, so the plan stopped here
+
+These are **Satochip's statements**, from its reply to Brent. They haven't been checked on a card, and the plan doesn't try to.
+1. **Production cards are locked.** Satochip manages their GlobalPlatform keys, so the owner can't delete, replace or update the applet. **Satochip's DIY cards come unlocked**, for development.
+2. **There's no way for an owner to move a shop card to v0.16.** v0.16 is still a pre-release; **shop cards with it are planned for early 2027.**
+3. **No seed made on the card,** in any version. v0.16 adds `INS_GET_RANDOM` (`0x30`), random bytes from the card's own generator, which the host could use.
+
+Satochip also confirmed how v0.16 signs a Taproot script path, which is in the README ("Satochip's answers").
+
+**So this plan stops at gate 0 for all of Brent's cards.** Gates 1 to 4 below are kept as written, for the record, and are not run.
 
 ### Gate 1: the right card, and only it (no risk)
 
@@ -114,6 +129,6 @@ The keys are **not** changed: nothing here uses `--lock`.
 
 ## What this doesn't settle
 
-- **Brent's other two cards** stay on v0.12, and so may every v0.12 card in a shop. For the product, Satkeep needs cards that **ship** with v0.14-0.2 or later. That's Satochip's answer to gate 0, question 3.
+- **Brent's other two cards** stay on v0.12, and so may every v0.12 card in a shop. For the product, Satkeep needs cards that **ship** with v0.14-0.2 or later. Satochip's answer to gate 0, question 3: shop cards with v0.16 are planned for early 2027. Meanwhile brief 3.43 moved Savings with a beneficiary to P2WSH, which v0.12 cards can sign with ECDSA.
 - **An upgraded card can't prove it's genuine.** It has no Satochip certificate, so it's fine for a test card, but not for a customer's card.
 - **Load-time security:** whoever has a card's GlobalPlatform keys can replace its applet. A shop card that's still unlocked could be given a bad applet before it reaches a customer. That's for the outside review, and a reason Satochip may lock its cards.

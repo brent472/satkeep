@@ -22,7 +22,7 @@ Card `2f2817b2` runs **applet v0.12-0.5**, and Brent reports his other cards do 
 **Conclusion:**
 - These cards can sign **plain Savings** (SegWit, ECDSA).
 - They **can't** sign **Savings with a beneficiary** (Taproot). Per `docs/milestone-3.md`, the Taproot shape stops here for them.
-- **Upgrading the test card's applet** to v0.16-0.2 is a plan only, `crates/satkeep-satochip/applet-upgrade-plan.md`. Nothing is run until Brent approves it.
+- **Upgrading the test card's applet** to v0.16-0.2 was planned (`crates/satkeep-satochip/applet-upgrade-plan.md`) and **stopped at gate 0 on 16 December 2026:** Satochip says its production cards are locked. Nothing was ever run on a card, and the default key is never tried on Brent's cards.
   - **Tools:** GlobalPlatformPro v26.06.04 and Satochip's v0.16-0.2 CAP, with sizes and SHA-256s.
   - **What gets erased:** everything the applet holds, including the authenticity certificate, so the upgraded card fails authenticity for good.
   - **Gates:**
@@ -32,6 +32,20 @@ Card `2f2817b2` runs **applet v0.12-0.5**, and Brent reports his other cards do 
     4. One read-only try of the default key, once ever, since too many wrong keys brick the card.
     5. Only then, with Brent's approval again, delete and install.
   - **How we'd confirm it worked:** with `gp --list` and the probe.
+
+### Satochip's answers (16 December 2026)
+
+What Satochip told Brent in reply to gate 0. **These are Satochip's statements, not checked on a card.** They're in the README ("Satochip's answers") and the upgrade plan:
+- **Production cards are locked.** Satochip manages their GlobalPlatform keys, so the owner can't replace the applet, and the upgrade plan stops for Brent's cards. Satochip's DIY cards come unlocked, for development.
+- **v0.16 is a pre-release.** Shop cards with it are planned for early 2027.
+- **Untweaked Schnorr with a BIP32-derived key works in v0.16:** `getBIP32ExtendedKey` (`0x6D`), then `INS 0x7C` with P1 = `0xFF` and P2 = `0x01`, then `INS 0x7B` with the sighash.
+- **Watch-outs:**
+  - the bypass needs the Nostr policy as well as the Schnorr policy;
+  - the card signs any hash;
+  - one staged key per session.
+- **Seed:** no on-card generation. v0.16 adds `INS_GET_RANDOM` (`0x30`).
+
+Brief 3.43 (16 December 2026) then moved Savings with a beneficiary from Taproot to P2WSH, which these v0.12 cards can sign with ECDSA.
 
 ### What's here
 
