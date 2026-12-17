@@ -63,6 +63,13 @@ The output is public keys and txids only. **Not run yet.**
 
 None of the crates this PR adds is flagged. The fix belongs in its own PR.
 
+### On the test card: passed (16 December 2026)
+
+Brent ran "On the test card" on `2f2817b2`, on regtest. Everything passed, and it's recorded in the crate README:
+- **`card-key`:** the tpub decodes to `02fafef8…c6cdfe`, the probe's key.
+- **pay1:** the card signed; broadcasting with the card alone was refused; PHONE signed; then it was sent (`55d17b4d…e5930`).
+- **pay2:** a wrong PIN was refused with "4 tries left" and nothing signed; then the right PIN signed.
+
 ### Security review
 
 **Gate-0 merge (16 December 2026): none.** The merge from #42 and the wording here change only Markdown (Satochip's answers, the stopped upgrade plan, the beneficiary shape moving to P2WSH); a security review of that diff found nothing in scope. No code changed.

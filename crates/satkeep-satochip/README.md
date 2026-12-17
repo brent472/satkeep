@@ -126,6 +126,27 @@ $null = & $bcli -regtest generatetoaddress 100 $burn
 - **"in use by another program":** close Satochip-Utils or anything else using the reader.
 - **Don't type a wrong PIN more than once.** Five wrong PINs in a row lock the card for good.
 
+#### Result: passed on the test card, on regtest (16 December 2026)
+
+Brent ran the steps above on `2f2817b2` (applet v0.12-0.5), with a local regtest node.
+
+| Step | What happened |
+| --- | --- |
+| 1. `card-key` | `[3322bf35/87'/1'/0']tpubDDPAtESnAS7Gc5HpKGuW8arhoui7Lh9fbTjqUoaBYuc3kuAftoy2trp9u8wyvexkwd2ntJxv5AFzzJCy2rPNkhc6tQ6rv83Yn2TowNjm2qt/<0;1>/*`. It decodes, with a valid checksum, to depth 3, child `0'` and the public key `02fafef8…c6cdfe`: **the key the probe read at `m/87'/1'/0'` in step 1.** |
+| 4. `pay1`: the card signs | ✅ the card signed |
+| 4. `pay1`: broadcast with the card alone | ✅ refused: *"not enough keys have approved this payment"* |
+| 4. `pay1`: PHONE signs, then broadcast | ✅ sent, txid `55d17b4d2613070055225889b7fb0ab340c58b1bdb20269258cba968e96e5930` (regtest) |
+| 5. `pay2`: a wrong PIN | ✅ refused: *"wrong PIN; nothing was signed. 4 tries left before the card blocks its PIN for good."* |
+| 5. `pay2`: the right PIN | ✅ *"Added 1 signature to pay2.psbt."* |
+
+So on the real card, as in the simulated tests:
+- the card's key is DEVICE's key;
+- it signs plain Savings with ECDSA, and the node accepts the result;
+- it can't approve a payment alone;
+- a wrong PIN signs nothing.
+
+The PIN was typed only at `satkeep`'s prompt, and nothing above is secret. Signet with the card is Part A, step 5.
+
 ## Step 1: findings
 
 Step 1 answered four questions before any signing code depended on the card:
