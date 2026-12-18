@@ -615,7 +615,10 @@ fn a_typo_or_an_answer_to_another_request_fails_the_check() {
     let mut typo = answer.clone().into_bytes();
     typo[40] = if typo[40] == b'0' { b'1' } else { b'0' };
     let typo = String::from_utf8(typo).unwrap();
-    for wrong in [typo.as_str(), &answer[..70], &format!("{answer}00"), "", "not an answer", &answer.replace('a', "g")] {
+    // A letter that isn't a hex digit, always put in (the answer may have no
+    // `a` to change).
+    let not_hex = format!("{}g{}", &answer[..41], &answer[42..]);
+    for wrong in [typo.as_str(), &answer[..70], &format!("{answer}00"), "", "not an answer", &not_hex] {
         let refused = tool.enter_answer(wrong).unwrap_err();
         assert_eq!(refused, SecondPhoneError::AnswerTypo);
         assert!(!refused.to_string().contains(&answer[..8]), "an error never repeats the answer");
