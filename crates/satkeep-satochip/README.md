@@ -2,7 +2,8 @@
 
 A Satochip card as DEVICE, the second key of a Satkeep Savings wallet, over a USB card reader (PC/SC). Test cards and test networks only.
 
-- **Step 2 (this crate):** DEVICE's key, and ECDSA signing for **plain Savings only** (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI. Savings with a beneficiary is left out for now. Since brief 3.43 it's P2WSH too (`wsh(or_d(…))`, `docs/savings-segwit-heir.md`), signed with ECDSA, which the test cards' applet (v0.12) can do. The card isn't enabled for it yet: that's the next step (`docs/milestone-3.md`, Part A, step 3), with its own tests. Until then the card refuses it by the wallet's rules (it has a HEIR), not by descriptor type, and nothing is sent to the card.
+- **Step 2:** DEVICE's key, and ECDSA signing for plain Savings (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI.
+- **Step 3's last bullet (this PR):** the card also signs as DEVICE for **Savings with a beneficiary**, which since brief 3.43 is P2WSH, `wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(N))))` (`docs/savings-segwit-heir.md`). It's the same ECDSA signing, which the test cards' applet (v0.12) can do. The card signs only as DEVICE, in the 2 of 3, never as HEIR. The Taproot version of that shape (unused) needs Schnorr, which these cards don't have, so it's refused before the card is asked anything. Not yet on a real card: Brent's run with the test card is Part A, step 5.
 - **Step 1 (findings):** what the cards can do, from Satochip's source and from Brent's test card, further down.
 
 ## Step 2: what the crate does
@@ -11,15 +12,15 @@ Three calls, the same shape as `satkeep-ledger`:
 
 1. **`Card::connect`** finds the first Satochip on any reader, holds it for this program alone (exclusive access), and reads its status. It refuses a card that isn't a Satochip, an applet older than 0.12, a card that isn't set up or has no seed, and a card with Satochip's second-factor approval on.
 2. **`Card::unlock`** opens Satochip's secure channel and sends the PIN through it. A wrong PIN says how many tries are left; the last one blocks the card's PIN for good (see "PIN rules").
-3. **`Card::public_key`** reads the card's key at `m/87'/1'/0'`, as `[fingerprint/87'/1'/0']tpub…/<0;1>/*`: DEVICE's key for `satkeep create --device`. **`Card::sign`** signs a plain Savings payment as DEVICE.
+3. **`Card::public_key`** reads the card's key at `m/87'/1'/0'`, as `[fingerprint/87'/1'/0']tpub…/<0;1>/*`: DEVICE's key for `satkeep create --device`. **`Card::sign`** signs a Savings payment as DEVICE: plain Savings, a payment from Savings with a beneficiary, a check-in or a move.
 
 **The card has no screen.** Once unlocked it signs any 32-byte hash it's sent, so everything is checked before it's asked, and the person approves the payment on the computer:
 
-1. The wallet must be plain Savings on a test network (`check_policy`). The CLI checks this before showing the payment.
+1. The wallet must be P2WSH Savings on a test network, plain or with a beneficiary (`check_policy`). DEVICE's key must be exactly one of the three keys of its 2 of 3 (`sortedmulti(2,…)`, or the `multi(2,…)` that `or_d` tries first) and appear nowhere else in the script, such as behind the heir delay. `SavingsPolicy` only builds wallets like that; this checks it rather than relying on it. Anything else, such as the Taproot version, is refused (`NotP2wsh`, `DeviceNotInTwoOfThree`). The CLI checks all this before showing the payment.
 2. The CLI shows the payment, with its usual checks (every coin is an unspent coin of this wallet, and its amount matches the wallet's own record, so the fee shown is the fee paid), and asks `Approve? (y/N)`. Only then does it look for the card and ask for the PIN.
-3. `Card::sign` checks each coin without the card. DEVICE's key must be in it at `m/87'/1'/0'/{0,1}/i`, equal to the wallet's DEVICE key at that index. The coin's script, rebuilt from the wallet's own descriptor at that index, must match both the coin and the PSBT's witness script. It must sign with `SIGHASH_ALL`, and DEVICE mustn't have signed it already.
-4. The card's key at `m/87'/1'/0'` must be the wallet's DEVICE key, or nothing is sent to sign (`NotThisCard`).
-5. For each coin, the card derives the coin's key, which must be the one the wallet expects, and signs the BIP143 sighash Satkeep computed. The signature is normalised to low-S, since the applet doesn't, and checked against DEVICE's key.
+3. `Card::sign` checks each coin without the card. DEVICE's key must be in it at `m/87'/1'/0'/{0,1}/i`, equal to the wallet's DEVICE key at that index. The coin's script, rebuilt from the wallet's own descriptor at that index, must match both the coin and the PSBT's witness script. With a beneficiary, that script includes HEIR's key hash and the heir delay, so a coin whose script has another HEIR or another delay isn't this wallet's. It must sign with `SIGHASH_ALL`, and DEVICE mustn't have signed it already.
+4. The card's key at `m/87'/1'/0'` must be the wallet's DEVICE key, or nothing is sent to sign (`NotThisCard`). A card holding the wallet's HEIR key is refused here: it isn't DEVICE, and a wallet can't use one key for two roles.
+5. For each coin, the card derives the coin's key, which must be the one the wallet expects, and signs the BIP143 sighash Satkeep computed over the coin's full witness script (`SIGHASH_ALL`). The signature is normalised to low-S, since the applet doesn't, and checked against DEVICE's key.
 6. The PSBT is changed only if every coin was signed and every signature checked.
 
 **Paths:** the card is only ever asked for the master key and `m/87'/1'` (for the key's fingerprints), and keys under `m/87'/1'/0'`. Anything else, mainnet's `m/87'/0'/…` included, is refused before a command is sent (`NotTestPath`). The card itself would derive any path (step 1 confirmed it derives `m/87'/0'/0'`).
@@ -55,21 +56,23 @@ HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin` and `secp256k1` (libsecp2
 
 - **Unit tests** (`cargo test -p satkeep-satochip --lib`): the channel and the parsers against pysatochip's vectors, and changed or cut answers refused. Only test-network paths are allowed, and a PIN that can't be right is refused before the card.
 - **Against the simulated card, on regtest** (`tests/simulated.rs`, needs `BITCOIND_EXE`). The simulated card (feature `simulated-card`) answers the commands as the applet does, from its source: secure channel, PIN tries, signed keys, DER signatures, optionally high-S.
-  - **Works:** the card's key is a `tpub` at `m/87'/1'/0'`; the card plus PHONE, or plus HELPER, spends, and the node relays it even when the card signs high-S.
+  - **Works:** the card's key is a `tpub` at `m/87'/1'/0'`; the card plus PHONE, or plus HELPER, spends, in plain Savings and in Savings with a beneficiary, and the node relays it even when the card signs high-S; the card plus PHONE signs the yearly check-in, which still passes `check_checkin`.
   - **Refused, with nothing signed and the PSBT unchanged:**
-    - the card alone: Satkeep refuses to finalize, and the node refuses it built by hand;
-    - a wrong PIN, five of them (blocked, and then even the right PIN), and signing without the PIN;
-    - a card that isn't the wallet's DEVICE;
+    - the card alone: Satkeep refuses to finalize, and the node refuses it built by hand. With a beneficiary, also one block before the heir delay and after it, through the 2 of 3 and through the heir path (the node: `non-BIP68-final` early, the script failing after);
+    - a wrong PIN, five of them (blocked, and then even the right PIN), and signing without the PIN, in both shapes;
+    - a card that isn't the wallet's DEVICE, including one that holds the wallet's HEIR key;
+    - the Taproot version of Savings with a beneficiary, with nothing at all sent to the card;
     - a mainnet path in the payment (and the card never asked for one);
-    - a wallet with a beneficiary;
-    - a coin whose script is another wallet's;
+    - a coin whose script is another wallet's: one with the same PHONE, DEVICE and HELPER but another HEIR, or another heir delay, whether it's that wallet's coin or this wallet's coin with that script put in;
     - a card whose signature isn't DEVICE's;
     - signing twice.
-- **The CLI** (`crates/satkeep-cli/tests/card.rs`), with no card: a wallet with a beneficiary is refused before the payment is shown, a declined payment never looks for a card or reads the PIN, and `--card` takes no key file, `--key-stdin` or `--ledger`.
+- **The CLI** (`crates/satkeep-cli/tests/card.rs`), with no card: a wallet with a beneficiary is shown for approval and then the card is looked for (and an empty PIN is refused before it's sent, so the test is safe with a real card on the reader), a declined payment never looks for a card or reads the PIN, and `--card` takes no key file, `--key-stdin` or `--ledger`.
 - **The simulated card isn't the applet.** The real check is the hardware steps below, on the test card. A Java Card simulator (jCardSim) running Satochip's own applet in CI is proposed for step 3.
 
 ### Assumptions (step 2)
 
+- **With a beneficiary, the card is only ever DEVICE.** Its signature counts once in the 2 of 3 and never for the heir path, which needs HEIR's own signature after the heir delay. A card can't be HEIR in this version: `satkeep` would need a way to sign the heir path with a card, which isn't asked for.
+- **Check-ins and moves** are signed like any other payment: the CLI's own checks (`check_checkin`, `check_move`, the fee ceiling) run before the payment is shown, and the card signs as DEVICE.
 - **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. It still needs a second key to move Savings. Written down for the outside review (Part A, step 5).
 - **The card's answers aren't authenticated by the channel:** the applet sends no MAC on its answers. So no answer is trusted for what it says. Every key the card gives is checked against its authentikey's signature (as pysatochip does) and against the key the wallet expects, and every signature against DEVICE's key, before anything is kept.
 - **The channel isn't tied to a genuine Satochip yet.** The authentikey is read from the card itself. Checking it against Satochip's certificate (authenticity) is pending on the test card (step 1). For signing it doesn't matter much: a card that isn't DEVICE can't make DEVICE's signatures. But a fake reader or card could learn the PIN.
@@ -170,7 +173,7 @@ Each answer has two parts:
 - **They couldn't sign Savings with a beneficiary as it was then,** the Taproot shape, which needs Schnorr. Following `docs/milestone-3.md` ("If it can't, stop and report"), **the Taproot shape stopped here for these cards.**
 - Plain Savings with this card can go on to Part A, step 2.
 - **Upgrading the test card's applet** to v0.16 was planned (`applet-upgrade-plan.md`), and **stopped at gate 0 on 16 December 2026:** Satochip says its production cards are locked. Nothing was run on any card.
-- **Brief 3.43 (16 December 2026)** moved Savings with a beneficiary from Taproot to P2WSH (merged in #47), which these cards can sign with ECDSA. Enabling the card for it is Part A, step 3 (`docs/milestone-3.md`).
+- **Brief 3.43 (16 December 2026)** moved Savings with a beneficiary from Taproot to P2WSH (merged in #47), which these cards can sign with ECDSA. Enabling the card for it is Part A, step 3's last bullet, done in this PR on the simulated card (`docs/milestone-3.md`).
 
 ### Satochip's answers (16 December 2026)
 

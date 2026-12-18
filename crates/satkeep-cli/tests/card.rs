@@ -29,16 +29,28 @@ fn payment(node: &Node, plain: bool) -> (Cli<'_>, String) {
 }
 
 #[test]
-fn a_wallet_with_a_beneficiary_is_refused_before_looking_for_a_card() {
+fn a_wallet_with_a_beneficiary_is_shown_for_approval_and_then_the_card_is_looked_for() {
     let node = Node::start();
     let (cli, psbt) = payment(&node, false);
     let unsigned = fs::read_to_string(&psbt).unwrap();
-    let args = ["sign", "--psbt", &psbt, "--card"];
-    let out = cli.run_with_stdin(&args, "y\n");
+    // Approved, then an empty PIN line: refused as too short before any PIN
+    // reaches a card, so this is safe with a real card on the reader too.
+    let args = ["sign", "--psbt", &psbt, "--card", "--pin-stdin"];
+    let out = cli.run_with_stdin(&args, "y\n\n");
     let shown = String::from_utf8_lossy(&out.stdout).to_string();
     let err = expect_failure(&args, out);
-    assert!(err.contains("a card can sign only Savings without a beneficiary for now"), "{err}");
-    assert!(!shown.contains("Approve?"), "the payment was offered for approval: {shown}");
+    assert!(shown.contains("Approve? (y/N)"), "the payment wasn't offered for approval: {shown}");
+    assert!(!err.contains("a card can sign only"), "refused as a wallet the card can't sign: {err}");
+    // Past approval: no reader or no card here, or, with a card on the
+    // reader, the empty PIN refused before it's sent.
+    let looked_for_the_card = [
+        "no card reader found",
+        "no Satochip found",
+        "the card reader is in use",
+        "the card reader failed",
+        "a card PIN is 4 to 16 characters; nothing was sent to the card",
+    ];
+    assert!(looked_for_the_card.iter().any(|e| err.contains(e)), "it didn't get to the card: {err}");
     assert_eq!(fs::read_to_string(&psbt).unwrap(), unsigned);
 }
 

@@ -75,16 +75,16 @@ impl Savings {
     /// Like [`Self::new`], with a beneficiary in `shape`.
     pub fn new_in(shape: HeirShape, delays: Delays) -> Self {
         let keys = [(); 4].map(|_| HolderKey::generate());
-        Self::assemble(shape, keys, None, delays)
+        Self::assemble(shape, keys, None, None, delays)
     }
 
     /// The same PHONE, DEVICE and HELPER, and the same HEIR holder, as a
     /// wallet with a beneficiary, in this wallet's shape: what adding one
-    /// moves Savings to.
+    /// moves Savings to. A DEVICE key from outside stays DEVICE.
     pub fn with_heir_added(&self, heir_delay: u16) -> Self {
         let copy = |k: &HolderKey| HolderKey::from_secret_str(&k.to_secret_string()).unwrap();
         let keys = [copy(&self.phone), copy(&self.device), copy(&self.helper), copy(&self.heir)];
-        Self::assemble(self.shape, keys, None, Delays::with_heir(heir_delay).unwrap())
+        Self::assemble(self.shape, keys, Some(self.device_key()), None, Delays::with_heir(heir_delay).unwrap())
     }
 
     /// The same PHONE, DEVICE and HELPER with a beneficiary, but a HEIR key
@@ -92,15 +92,32 @@ impl Savings {
     pub fn with_stranger_as_heir(&self, heir_delay: u16) -> Self {
         let copy = |k: &HolderKey| HolderKey::from_secret_str(&k.to_secret_string()).unwrap();
         let keys = [copy(&self.phone), copy(&self.device), copy(&self.helper), HolderKey::generate()];
-        Self::assemble(self.shape, keys, None, Delays::with_heir(heir_delay).unwrap())
+        Self::assemble(self.shape, keys, Some(self.device_key()), None, Delays::with_heir(heir_delay).unwrap())
     }
 
     /// Fresh PHONE, HELPER and HEIR, with DEVICE's public key from outside,
     /// such as a Ledger's. `Holder::Device` then signs nothing here: DEVICE
     /// signs wherever its key is.
     pub fn with_device_key(device: DescriptorPublicKey, delays: Delays) -> Self {
+        Self::with_device_key_in(HeirShape::P2wsh, device, delays)
+    }
+
+    /// Like [`Self::with_device_key`], with a beneficiary in `shape`.
+    pub fn with_device_key_in(shape: HeirShape, device: DescriptorPublicKey, delays: Delays) -> Self {
         let keys = [(); 4].map(|_| HolderKey::generate());
-        Self::assemble(HeirShape::P2wsh, keys, Some(device), delays)
+        Self::assemble(shape, keys, Some(device), None, delays)
+    }
+
+    /// Fresh PHONE, DEVICE and HELPER, with HEIR's public key from outside,
+    /// such as a card's. `Holder::Heir` then signs nothing here.
+    pub fn with_heir_key(heir: DescriptorPublicKey, heir_delay: u16) -> Self {
+        let keys = [(); 4].map(|_| HolderKey::generate());
+        Self::assemble(HeirShape::P2wsh, keys, None, Some(heir), Delays::with_heir(heir_delay).unwrap())
+    }
+
+    /// DEVICE's public key in this wallet.
+    fn device_key(&self) -> DescriptorPublicKey {
+        self.policy.keys().get(satkeep_savings::Role::Device).expect("DEVICE is always there").clone()
     }
 
     /// The shape this wallet's beneficiary version uses.
@@ -112,9 +129,10 @@ impl Savings {
         shape: HeirShape,
         [phone, device, helper, heir]: [HolderKey; 4],
         device_key: Option<DescriptorPublicKey>,
+        heir_key: Option<DescriptorPublicKey>,
         delays: Delays,
     ) -> Self {
-        let heir_key = delays.heir().map(|_| heir.public_key(0));
+        let heir_key = delays.heir().map(|_| heir_key.unwrap_or_else(|| heir.public_key(0)));
         let device_key = device_key.unwrap_or_else(|| device.public_key(0));
         let keys = SavingsKeys::new(phone.public_key(0), device_key, helper.public_key(0), heir_key).unwrap();
         let policy = SavingsPolicy::with_heir_shape(keys, delays, Network::Regtest, shape).unwrap();
