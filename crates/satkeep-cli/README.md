@@ -144,7 +144,7 @@ satkeep sign --psbt pay.psbt --ledger     # the Ledger shows the payment; approv
 
 ## A Satochip card as DEVICE
 
-DEVICE can be a Satochip card on a USB card reader. This is Milestone 3, Part A, step 2: **Savings without a beneficiary only**, for now. Savings with a beneficiary is P2WSH with ECDSA since brief 3.43, which the test cards can sign, but the card isn't enabled for it yet (the next step). How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md).
+DEVICE can be a Satochip card on a USB card reader, in plain Savings and in Savings with a beneficiary (P2WSH with ECDSA since brief 3.43; Milestone 3, Part A, steps 2 and 3). The card signs only as DEVICE, in the 2 of 3, never as HEIR. How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md).
 
 ```text
 satkeep card-key                          # type the card's PIN; use the key as --device
@@ -154,7 +154,7 @@ satkeep sign --psbt pay.psbt --card       # approve here, then type the card's P
 
 - **The card has no screen,** so `sign --card` shows the payment and asks `Approve? (y/N)` as with a key, and asks for the card's PIN only after you approve. A declined payment never looks for the card.
 - **The PIN is typed unseen,** never taken as an argument, never printed. `--pin-stdin` reads it from the line after the approval instead, for tests. A PIN under 4 or over 16 characters is refused before the card sees it, since a wrong PIN uses one of the card's tries.
-- **Only plain Savings.** `sign --card` refuses a wallet with a beneficiary before showing the payment. After `add-heir`, the card can't sign for the new wallet yet.
+- **Both Savings shapes, as DEVICE.** `sign --card` works for plain Savings and for Savings with a beneficiary, including check-ins and the move after `add-heir` (signed under the old wallet). The Taproot version of Savings with a beneficiary, which the CLI never makes, is refused before the payment is shown.
 - **The card must be DEVICE, and sign every coin,** or nothing is saved. Before the card signs anything, Satkeep checks every coin is this wallet's and the card's key is the wallet's DEVICE key.
 
 ## Demo on your own regtest node (PowerShell)
@@ -301,7 +301,7 @@ $env:BITCOIND_EXE="C:\Program Files\Bitcoin\daemon\bitcoind.exe"; cargo test -p 
 | `tests/keys.rs` | A recovery phrase (quoted, unquoted or inside another argument) or an old `tprv` key anywhere on the command line is refused and never repeated, and there's no `--key` flag. `keygen` defaults to `~/.satkeep/<network>/keys`, writes a 12-word phrase, never overwrites, and refuses mainnet, odd names and non-`.key` files. Wallet files default to `~/.satkeep/<network>` and must match `--network`. |
 | `tests/wallet.rs` | create, address, balance and export work in both shapes; with no beneficiary, nothing opens with time and `savings.json` holds no heir fields. The tool refuses: check-in settings without `--heir`, the old `--device-r` and `--device-delay`, a node on another network, a mainnet `--network`, creating over an existing wallet, any policy the library refuses, an old wallet with DEVICE_R, and a wallet made when Savings with a beneficiary was Taproot (each with a clear error). |
 | `tests/payments.rs` | The 2-of-3 flow: one approval is refused, two are sent, and change comes back. HEIR alone is refused one block early and works on time. DEVICE alone can never send: there's no such path, and its signature alone never satisfies 2 of 3. Without a beneficiary there's no heir path. HELPER alone, a stranger's key and bad input are all refused. Keys from `keygen` work end to end. |
-| `tests/card.rs` | With no card attached: `sign --card` refuses a wallet with a beneficiary before showing the payment; a declined payment never looks for a card or reads the PIN; `--card` takes no `--key-file`, `--key-stdin` or `--ledger`, and `--pin-stdin` goes only with `--card`. Signing with a card is tested against the simulated card in `satkeep-satochip`. |
+| `tests/card.rs` | With no card attached: `sign --card` shows a payment from a wallet with a beneficiary for approval and then looks for the card; a declined payment never looks for a card or reads the PIN; `--card` takes no `--key-file`, `--key-stdin` or `--ledger`, and `--pin-stdin` goes only with `--card`. Signing with a card is tested against the simulated card in `satkeep-satochip`. |
 
 ## On signet
 

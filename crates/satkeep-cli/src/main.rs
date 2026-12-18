@@ -181,7 +181,7 @@ enum Command {
         ledger: bool,
         /// Sign as DEVICE with the Satochip card on the card reader, after
         /// you approve the payment here and type the card's PIN. Savings
-        /// without a beneficiary only, for now.
+        /// with or without a beneficiary; the card signs as DEVICE only.
         #[arg(long)]
         card: bool,
         /// With --card, read the card's PIN from standard input (the line
@@ -205,8 +205,8 @@ enum Command {
     /// `add-heir`. Saves the registration as ledger.json in the wallet folder.
     LedgerRegister,
     /// Show your Satochip card's public key for Savings, after you type the
-    /// card's PIN. Use it as --device in `satkeep create`. A card can sign
-    /// only Savings without a beneficiary, for now.
+    /// card's PIN. Use it as --device in `satkeep create`. The card signs
+    /// as DEVICE, with or without a beneficiary.
     CardKey {
         /// Read the card's PIN from standard input instead of asking for it
         /// unseen. For tests.
@@ -448,8 +448,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Sign { ref psbt, card: true, pin_stdin, yes, allow_high_fee, .. } => {
             let opened = cli.open()?;
             let mut payment = read_psbt(psbt)?;
-            // A card signs only plain Savings on a test network: refused
-            // before the payment is shown or the card looked for.
+            // A card signs only P2WSH Savings on a test network, as DEVICE
+            // in the 2 of 3: anything else is refused before the payment is
+            // shown or the card looked for.
             satkeep_satochip::check_policy(&opened.policy)?;
             let stdin = std::io::stdin();
             let mut lines = stdin.lock().lines();
@@ -703,8 +704,7 @@ fn run(cli: Cli) -> Result<()> {
             let key = card.public_key()?;
             println!("DEVICE's public key, from your card:");
             println!("  {key}");
-            println!("Use it as --device in `satkeep create`. The card can sign only Savings without a");
-            println!("beneficiary, for now.");
+            println!("Use it as --device in `satkeep create`, with or without a beneficiary.");
         }
         Command::LedgerRegister => {
             let opened = cli.open()?;

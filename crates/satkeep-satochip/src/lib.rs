@@ -1,9 +1,11 @@
 //! A Satochip card as DEVICE, the second key of a Satkeep Savings wallet.
-//! Test networks only. **Plain Savings only** (`wsh(sortedmulti(2,…))`,
-//! ECDSA), for now. Since brief 3.43, Savings with a beneficiary is P2WSH
-//! too and signed with ECDSA, which the test cards' applet (v0.12) can do,
-//! but the card isn't enabled for it yet: that's the next step, with its
-//! own tests. See this crate's README.
+//! Test networks only. Both Savings shapes, both P2WSH and signed with ECDSA,
+//! which the test cards' applet (v0.12) can do: plain Savings
+//! (`wsh(sortedmulti(2,…))`) and, since brief 3.43, Savings with a
+//! beneficiary (`wsh(or_d(multi(2,…),and_v(v:pkh(HEIR),older(N))))`). The
+//! card signs only as DEVICE, one of the 2 of 3; never as HEIR. The Taproot
+//! version of Savings with a beneficiary (unused) needs Schnorr, which these
+//! cards don't have, so it's refused. See this crate's README.
 //!
 //! Over PC/SC (a USB card reader), in three steps:
 //!
@@ -20,7 +22,8 @@
 //! So Satkeep checks everything first, without the card, and the person
 //! approves the payment on the computer before the PIN is asked for:
 //!
-//! - the wallet is plain Savings on a test network;
+//! - the wallet is P2WSH Savings on a test network, with DEVICE one of the
+//!   keys of its 2 of 3 and in no other part of its script;
 //! - every coin is this wallet's, DEVICE's key is in it, and its script is
 //!   the wallet's own (so the card signs only this wallet's coins);
 //! - then the card's key at `m/87'/1'/0'` must be the wallet's DEVICE key,
@@ -28,8 +31,9 @@
 //! - each signature the card gives is checked against DEVICE's key before
 //!   it's kept, and kept only if every coin was signed.
 //!
-//! The card's own signature alone moves nothing: plain Savings needs any 2
-//! of PHONE, DEVICE and HELPER.
+//! The card's own signature alone moves nothing: Savings needs any 2 of
+//! PHONE, DEVICE and HELPER, or, with a beneficiary, HEIR alone after the
+//! heir delay, which DEVICE's signature can't stand in for.
 
 mod channel;
 mod reader;
@@ -48,8 +52,8 @@ use satkeep_savings::bitcoin::psbt::Psbt;
 use satkeep_savings::bitcoin::secp256k1::{Message, PublicKey, Secp256k1};
 use satkeep_savings::bitcoin::sighash::{EcdsaSighashType, SighashCache};
 use satkeep_savings::bitcoin::{Network, NetworkKind, ecdsa};
-use satkeep_savings::miniscript::Descriptor;
-use satkeep_savings::miniscript::descriptor::DescriptorPublicKey;
+use satkeep_savings::miniscript::descriptor::{DescriptorPublicKey, WshInner};
+use satkeep_savings::miniscript::{Descriptor, ForEachKey, Terminal};
 use satkeep_savings::{Role, SavingsPolicy};
 use zeroize::Zeroizing;
 
@@ -127,10 +131,12 @@ pub enum Error {
     #[error("Satkeep can't use a card for this wallet: it's for test networks only")]
     Mainnet,
     #[error(
-        "a card can sign only Savings without a beneficiary for now: signing Savings with a \
-         beneficiary with a card isn't enabled yet"
+        "a card can sign only P2WSH Savings, with or without a beneficiary; this wallet is the \
+         Taproot version, which needs Schnorr signing that the card doesn't have"
     )]
-    NotPlainSavings,
+    NotP2wsh,
+    #[error("this wallet's DEVICE key isn't one of the keys of its 2 of 3, so a card won't sign for it")]
+    DeviceNotInTwoOfThree,
     #[error("this Savings wallet's DEVICE key isn't from this card (fingerprint {0}); is it the right card?")]
     NotThisCard(Fingerprint),
     #[error("coin {input} in this payment isn't one DEVICE can sign for this wallet: {why}; nothing was signed")]
@@ -300,8 +306,8 @@ impl<T: Transport> Card<T> {
             .expect("a well-formed descriptor key"))
     }
 
-    /// Signs every coin of `psbt` as DEVICE, for the plain Savings wallet
-    /// `policy`. Returns how many signatures it added.
+    /// Signs every coin of `psbt` as DEVICE, for the Savings wallet `policy`
+    /// (plain, or with a beneficiary). Returns how many signatures it added.
     ///
     /// Checks the payment first (see the crate's notes), then that this
     /// card is DEVICE, before sending anything to sign. Leaves `psbt` as it
@@ -425,25 +431,45 @@ impl<T: Transport> Card<T> {
     }
 }
 
-/// Refuses a wallet a card isn't enabled for: one on mainnet (Satkeep makes
-/// none, but this doesn't rely on it), or Savings with a beneficiary. For
-/// checking before looking for a card.
+/// Refuses a wallet a card can't sign for, before looking for a card:
+/// - one on mainnet (Satkeep makes none, but this doesn't rely on it);
+/// - anything but P2WSH, such as the Taproot version of Savings with a
+///   beneficiary, which needs Schnorr;
+/// - a wallet whose DEVICE key isn't exactly one of the three keys of its
+///   2 of 3 (`sortedmulti(2,…)`, or the `multi(2,…)` that `or_d` tries
+///   first), or that appears anywhere else in its script, such as behind
+///   the heir delay. So the card only ever signs as DEVICE, in the 2 of 3.
 ///
-/// The beneficiary check is by the wallet's rules (`has_heir`), not its
-/// descriptor type: since brief 3.43 both shapes are P2WSH. The card could
-/// sign the beneficiary shape with ECDSA; it isn't enabled for it until the
-/// step that adds it, with its own tests. Anything but P2WSH is refused too.
+/// [`SavingsPolicy`] only ever builds these shapes, with DEVICE in the
+/// 2 of 3; this checks it rather than relying on it.
 pub fn check_policy(policy: &SavingsPolicy) -> Result<(), Error> {
     if policy.network() == Network::Bitcoin {
         return Err(Error::Mainnet);
     }
-    if policy.has_heir() {
-        return Err(Error::NotPlainSavings);
+    let Descriptor::Wsh(wsh) = policy.descriptor() else {
+        return Err(Error::NotP2wsh);
+    };
+    let device = policy.keys().get(Role::Device).expect("DEVICE is always there");
+    let two_of_three: &[DescriptorPublicKey] = match wsh.as_inner() {
+        WshInner::SortedMulti(multi) if multi.k() == 2 => multi.pks(),
+        WshInner::Ms(ms) => match &ms.node {
+            Terminal::OrD(first, _) => match &first.node {
+                Terminal::Multi(multi) if multi.k() == 2 => multi.data(),
+                _ => &[],
+            },
+            _ => &[],
+        },
+        _ => &[],
+    };
+    let mut times_in_script = 0;
+    policy.descriptor().for_each_key(|key| {
+        times_in_script += usize::from(key == device);
+        true
+    });
+    if two_of_three.len() != 3 || !two_of_three.contains(device) || times_in_script != 1 {
+        return Err(Error::DeviceNotInTwoOfThree);
     }
-    match policy.descriptor() {
-        Descriptor::Wsh(_) => Ok(()),
-        _ => Err(Error::NotPlainSavings),
-    }
+    Ok(())
 }
 
 /// Paths the card may be asked for: the master key and `m/87'/1'` (for
@@ -494,7 +520,7 @@ fn plan(policy: &SavingsPolicy, device: &DescriptorPublicKey, psbt: &Psbt) -> Re
     if origin_path != DerivationPath::from_str(KEY_PATH).expect("valid path") {
         return Err(Error::NotTestPath(origin_path));
     }
-    let branches = policy.descriptor().clone().into_single_descriptors().map_err(|_| Error::NotPlainSavings)?;
+    let branches = policy.descriptor().clone().into_single_descriptors().map_err(|_| Error::NotP2wsh)?;
     if psbt.inputs.len() != psbt.unsigned_tx.input.len() {
         return Err(Error::NotThisWallet { input: 0, why: "the payment's inputs don't match its transaction" });
     }
