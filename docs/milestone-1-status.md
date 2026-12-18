@@ -36,14 +36,14 @@ Status on 29 October 2026, after the signet run, the Sparrow import and the Ledg
 | Each forbidden case fails: one key alone at any age, the heir too early, any single key with no beneficiary | **Done** on regtest |
 | The check-in starts the heir delay over; Savings with no beneficiary has no check-in | **Done** on regtest |
 | The full-length heir delay (61,320 blocks), skipped by a plain `cargo test` and not run in CI | **Passed** on 24 October, on this PC (`the_default_heir_delay_opens_at_exactly_61320_confirmations`, about 12 minutes) |
-| One demo on signet | **Done** again on 25 October with the renamed `satkeep`, blocks 327,923–327,965: every allowed path in both shapes, HEIR alone refused until the heir delay, plus the Sparrow payment ([`signet-demo.md`](signet-demo.md)). The first run, on 23–24 October, was before the rename. |
+| One demo on signet | **Done** again on 25 October with the renamed `satkeep`, blocks 327,923–327,965: every allowed path in both shapes, HEIR alone refused until the heir delay, plus the Sparrow payment ([`signet-demo.md`](signet-demo.md)). The first run, on 23–24 October, was before the rename. Savings with a beneficiary was run again in its P2WSH shape (brief 3.43) on 17 December, blocks 335,668–335,686. |
 
 ### Done when
 
 | Box | Status |
 | --- | --- |
 | All tests pass on regtest | **Ticked.** All of them pass in CI on every PR. The full-length test, which CI doesn't run, was run locally on 2026-10-24 and passed (see Tests). |
-| Signet demo transaction for each allowed path | **Ticked.** Run again with `satkeep` on 25 October. |
+| Signet demo transaction for each allowed path | **Ticked.** Run again with `satkeep` on 25 October. The with-a-beneficiary paths were run again in P2WSH on 17 December. |
 | Exit through Liana or Sparrow works with no Satkeep code | **Ticked:** Liana on regtest (the drill), and Sparrow in the real app on signet (25 October). |
 | README has a diagram of the spending paths | **Ticked** (#10) |
 | One experienced Bitcoin developer has reviewed the policy | **Left.** It needs a reviewer (decision 1). |

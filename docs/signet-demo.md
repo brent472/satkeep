@@ -2,11 +2,76 @@
 
 One transaction for each allowed Savings path, in both shapes, on the public signet test network, made with the project's command-line tool. It ticks the Milestone 1 box "Signet demo transaction for each allowed path". Regtest covers the same paths and every forbidden case in the test suites; this run shows them on a public network with real block times.
 
-**Test bitcoin only.** Signet coins have no value. The four keys were fresh test keys made by `satkeep keygen` for this run, kept outside the repo, and never printed.
+**Test bitcoin only.** Signet coins have no value. The four keys were fresh test keys made by `satkeep keygen` for each run, kept outside the repo, and never printed.
 
-**Savings with a beneficiary is P2WSH since brief 3.43** ([`savings-segwit-heir.md`](savings-segwit-heir.md)). The October run below made it in Taproot, so rows 4–8 are kept as history: the move, the 2-of-3 payments and check-in, and the heir's spend are to be run again on the P2WSH shape (that note's Section 9). Plain Savings didn't change, so its rows (S, 1–3, R) stand.
+**The current result is two runs:**
+- **Savings with a beneficiary, in P2WSH** (brief 3.43, [`savings-segwit-heir.md`](savings-segwit-heir.md)): the December 2026 rerun, rows 4–8 below. It's the signet half of that note's Section 9. The Ledger half ([`ledger-signet.md`](ledger-signet.md), steps 8–12) is still to do.
+- **Savings with no beneficiary:** the October 2026 run, rows S and 1–3. Plain Savings didn't change, so they stand.
 
-## What ran
+October's rows 4–8 made Savings with a beneficiary in Taproot, as it was before brief 3.43. They're kept as history.
+
+## December 2026: Savings with a beneficiary in P2WSH
+
+Run on 17 December 2026, in the evening (18 December UTC), blocks 335,668 to 335,686.
+- **Build:** `satkeep` from main at `24c9d73`, which includes #47 (Savings with a beneficiary in P2WSH), in a fresh clone.
+- **Node:** Bitcoin Core 31.1 on signet, pruned, on Windows.
+- **Steps:** `setup`, `move`, `beneficiary` and `heir`. `plain` was skipped, as the design note's Section 9 allows.
+- **Payments** went to the same unspendable address as in October.
+
+| # | Path | Approved by | Block | Network fee | Transaction |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Funding, from a public faucet: output 14, 0.04877979 signet BTC | the faucet | 335,668 | | [`6ac372cd…9cc94`](https://mempool.space/signet/tx/6ac372cd5f927fe6eff5fd1a58db45f6807a9543f361e2ce6bd431730d49cc94) |
+| R | Savings with no beneficiary: 2 of 3, 0.048 BTC back to the faucet | PHONE + DEVICE | 335,669 | 402 sats | [`e92442e3…4c4eb`](https://mempool.space/signet/tx/e92442e318206f52d29d8ea6237384b5d14c6d9842c5c44eb8ed8a0731d4c4eb) |
+| 4 | Adding a beneficiary: the move, in one payment | PHONE + DEVICE | 335,670 | 316 sats | [`4177b016…6fadd`](https://mempool.space/signet/tx/4177b016657ebc439b5b77daad5d7f9343c36652be39ff75755b9b8f6646fadd) |
+| 5 | Savings with a beneficiary: 2 of 3 | DEVICE + HELPER | 335,671 | 417 sats | [`3b1ae537…d3db9`](https://mempool.space/signet/tx/3b1ae53787a266a2d3d804089d21a0d0b58bd72ee0344c27e297cb3d5aed3db9) |
+| 6 | Savings with a beneficiary: 2 of 3 | PHONE + DEVICE | 335,672 | 417 sats | [`2116f3da…aab2b`](https://mempool.space/signet/tx/2116f3dac7de9c4cd6aaddc4da7cfb5ebd817b39a479f1fe6da8ade1b48aab2b) |
+| 7 | Savings with a beneficiary: the check-in | PHONE + HELPER | 335,673 | 331 sats | [`18b817e1…3f515`](https://mempool.space/signet/tx/18b817e1a3c62d09f60370a769841b72e0453b6f63fbd0d64ce54dfa7f03f515) |
+| 8 | Savings with a beneficiary: HEIR alone, after the heir delay (0.00073765 BTC) | HEIR | 335,686 | 331 sats | [`1ba059d2…fffcc`](https://mempool.space/signet/tx/1ba059d2518a8d414309f9e9bba889cc0e846758f578e6820a10300213afffcc) |
+
+**Who signed which payment** was read from the signatures saved in each payment's PSBT, by key fingerprint, as in October.
+
+**Refused on the way:** before transaction 8, `satkeep send --path heir` refused HEIR alone while the check-in's coin (7, block 335,673) was younger than the heir delay.
+- **The first refusal** read "input 0 needs 12 confirmations before it can be spent this way, and has 2".
+- **It kept refusing,** 17 times by Brent's count, at 2 to 11 confirmations. The earliest block HEIR alone could go in was 335,685, 12 blocks after the check-in. Transaction 8 was mined one block later, in 335,686, as in October.
+
+### Checked on the node
+
+Every transaction was read back from a pruned Bitcoin Core 31.1 signet node, from the blocks themselves (`getblock` with full transactions, blocks 335,660–335,689). Each was found by its whole transaction ID, so the funding and return IDs match character for character. The checks below were all made there:
+
+- **R and 4** spend the plain P2WSH `sortedmulti` script (`OP_2 <key> <key> <key> OP_3 OP_CHECKMULTISIG`). Their witness items are 0, 71, 71 and 105 bytes (the script): two signatures, as for plain Savings in the design note's Section 3.
+- **5, 6 and 7** spend the P2WSH `or_d` script, through its 2 of 3: `OP_2 <key> <key> <key> OP_3 OP_CHECKMULTISIG OP_IFDUP OP_NOTIF OP_DUP OP_HASH160 <HEIR's key hash> OP_EQUALVERIFY OP_CHECKSIGVERIFY OP_12 OP_CHECKSEQUENCEVERIFY OP_ENDIF`.
+  - Their witness items are 0, 71, 71 and 135 bytes (the script), as in Section 3.
+  - Their inputs' `nSequence` is `0xfffffffd`: no relative timelock.
+- **8** spends the same script through the heir path.
+  - Its witness items are 71 (HEIR's signature), 33 (HEIR's key), 0, 0, 0 and 135 bytes (the script), as in Section 3.
+  - Its input's `nSequence` is 12, and the script's delay is `OP_12`.
+- **The sizes match Section 3's regtest measurements:** 158 vB for the move (plain Savings, 1 output), 201 for R, 208 for 5 and 6, 165 for the check-in and 156 for the heir's spend.
+- **4** has one output, the new wallet's first address, `tb1q6v7hyzw5a4kmr5jzjah94lvmqlt8aj4agvs7cwfklcg28r3dtsusejapnt`.
+  - Bitcoin Core derives the same address from the new wallet's descriptor, at receive index 0.
+  - The change of 5, 6 and 7 goes to its change addresses 0, 1 and 2.
+  - The funding's output 14 is the plain wallet's receive address 0, and R's change is its change address 0.
+- **Each payment spends the one before it,** from R to 8: R spends the funding's output 14, and 8 spends the check-in's only output.
+- **R pays the faucet's address** (`tb1p4tp4…sdent4`). The funding transaction sends the faucet's own change there, as its output 0.
+- **5 and 6 each paid 1,000 sats** to the unspendable address, and 8 sent it the rest, 73,765 sats.
+- **The faucet's first offer never confirmed.** The faucet first showed an unconfirmed 0.05555486 BTC (`0326b2b9…f463`), then replaced it with the payment in row 0. No transaction starting `0326b2b9` is in blocks 335,660–335,689.
+
+### The two wallets
+
+Public descriptors only, test keys on signet, so anyone can check the addresses above. The keys are PHONE, DEVICE, HELPER and HEIR, in that order (fingerprints `02532b6b`, `26cd4a8b`, `9d253a0d`, `573373f9`).
+
+**Savings with no beneficiary** (birthday 335,666):
+
+```
+wsh(sortedmulti(2,[02532b6b/87'/1'/0']tpubDCbrnNaLvi9yeZGyEnGKmYn3LVsvpHmsdkUnTP2NhjUGNbJKjEn7Vw6oEbyM1C3H2DXsF7ZDDPVkiQyA9jMhAfTLQzHT7qk1GePpDpfaMbz/0/*,[26cd4a8b/87'/1'/0']tpubDDGPG9KSnzuRMCKKrjwm7ywDozW9co4SQQZLBxQUHK7ENAr8DfsG7etnSS3G8TdrKfBuN38ECqEAni6R3iDbJRB2YuNJk9zxRPTPGbE96Zi/0/*,[9d253a0d/87'/1'/0']tpubDCxRzcJkd68RWurjQaXVEw2FqvAVbQypuSekJ5MWPzTtqAQZocCL4JFKiiSw1Sk9sYQdR93MTrwLfYp27KMyYmjqsj7HvTjMHFtu77mN5wq/0/*))#vsxxhk6f
+```
+
+**Savings with a beneficiary** (birthday 335,669), in P2WSH:
+
+```
+wsh(or_d(multi(2,[02532b6b/87'/1'/0']tpubDCbrnNaLvi9yeZGyEnGKmYn3LVsvpHmsdkUnTP2NhjUGNbJKjEn7Vw6oEbyM1C3H2DXsF7ZDDPVkiQyA9jMhAfTLQzHT7qk1GePpDpfaMbz/0/*,[26cd4a8b/87'/1'/0']tpubDDGPG9KSnzuRMCKKrjwm7ywDozW9co4SQQZLBxQUHK7ENAr8DfsG7etnSS3G8TdrKfBuN38ECqEAni6R3iDbJRB2YuNJk9zxRPTPGbE96Zi/0/*,[9d253a0d/87'/1'/0']tpubDCxRzcJkd68RWurjQaXVEw2FqvAVbQypuSekJ5MWPzTtqAQZocCL4JFKiiSw1Sk9sYQdR93MTrwLfYp27KMyYmjqsj7HvTjMHFtu77mN5wq/0/*),and_v(v:pkh([573373f9/87'/1'/0']tpubDDs6CiRAYbbfYipEyJHC8ZCN7jmxJsxPvbqm9a6pjd7WAW9n8FuhZ9wTvG7FY4hZcKDZjLUvbbUiSDdjwFa7Ru2ahhiXQWapQs43eHsGLsX/0/*),older(12))))#3lkxxsuw
+```
+
+## October 2026: plain Savings, and the Taproot rows kept as history
 
 Run on 25 October 2026, blocks 327,923 to 327,965, with `satkeep` built from main at `4133904` and Bitcoin Core 31.1 on signet, pruned (`-prune=550`), on Windows. Payments went to an address nobody can spend from (a Taproot output to the NUMS point, `tb1p2zffkaxp…tqqeygjde`).
 
@@ -35,7 +100,7 @@ The run also took in two extra transactions:
 - **It kept refusing,** every 5 minutes, through 10 confirmations. The earliest block HEIR alone could go in was 327,964, 12 blocks after the check-in. Transaction 8 was mined one block later, in 327,965, because the script only tries every 5 minutes and signet mined several blocks in a row.
 - **This refusal is Satkeep's own check,** made before it builds anything. The network's refusal of an early heir spend (`non-BIP68-final`) is shown on regtest, in the test suites and the exit drill.
 
-## Checked on the node
+### Checked on the node
 
 Each transaction was read back from the node (`getrawtransaction` with its block hash) to confirm how it was spent:
 
@@ -48,7 +113,7 @@ Each transaction was read back from the node (`getrawtransaction` with its block
 - **S** has two outputs, receive address 1 and change address 0 of the same wallet, which Bitcoin Core also derives from the descriptor.
 - **R** pays the faucet's address: the funding transaction (0) sends the faucet's own change there.
 
-## The two wallets
+### The two wallets
 
 Public descriptors only, test keys on signet, so anyone can check the addresses above.
 
@@ -68,9 +133,11 @@ The keys are PHONE, DEVICE, HELPER and HEIR, in that order (fingerprints `e54c53
 
 ## Assumptions and limits
 
-- **Short test delays.** Heir delay 12 blocks (about 2 hours), check-in every 6 blocks with a 3-block margin, refresh window 2 blocks, minimum heir delay lowered to 10. The placeholders (61,320, 52,560 and 8,760 blocks; minimum 26,280) would take over a year on signet. Satkeep's regtest tests cover the full-length heir delay.
-- **Network fee:** the CLI's default, 2 sat/vB. Sparrow chose its own for S: 163 sats for 201 vbytes, about 0.8 sat/vB, below the old 1 sat/vB floor. Bitcoin Core 29.1 and later relay it, and signet mined it in the next block.
-- **The payment rule didn't fire.** Payments 5 and 6 spent coins with one and two confirmations, below the 4-confirmation refresh age, so nothing extra was refreshed. The rule is covered by the regtest tests.
+- **Short test delays, in both runs.** Heir delay 12 blocks (about 2 hours), check-in every 6 blocks with a 3-block margin, refresh window 2 blocks, minimum heir delay lowered to 10. The placeholders (61,320, 52,560 and 8,760 blocks; minimum 26,280) would take over a year on signet. Satkeep's regtest tests cover the full-length heir delay.
+- **Network fee:** the CLI's default, 2 sat/vB.
+  - **In December the heir's spend paid 331 sats for 156 vB,** about 2.1 sat/vB. That's the same fee as the check-in, which is 165 vB, so the fee looks to have been set for the 2-of-3 witness, which is 9 vB bigger. The heir's claim overpaid by about 18 sats.
+  - Sparrow chose its own for S: 163 sats for 201 vbytes, about 0.8 sat/vB, below the old 1 sat/vB floor. Bitcoin Core 29.1 and later relay it, and signet mined it in the next block.
+- **The payment rule didn't fire.** Payments 5 and 6 spent coins with one or two confirmations, below the 4-confirmation refresh age, so nothing extra was refreshed. That was true in both runs. The rule is covered by the regtest tests.
 - **Forbidden cases ran on regtest, not here,** apart from HEIR before the delay. One key alone, HELPER alone and a stranger's key are refused by the CLI and library tests. A refused transaction can't be put on a public chain anyway.
 - **Signed by the project's own tool,** except S, which Sparrow signed. Leaving through Liana or Bitcoin Core on signet is still listed in the [exit drill](exit-drill.md).
 
@@ -105,3 +172,5 @@ From the repo root, with a signet node running and synced, in Windows PowerShell
 `setup` prints an address to fund from a signet faucet (about 0.0005 signet BTC is plenty). Each step waits for its transactions to confirm. The whole run takes about three hours, mostly waiting out the heir delay. Wallets and keys go under `%USERPROFILE%\.satkeep` (`signet`, `signet-heir`), and the transaction IDs into `signet-demo-txids.txt` there. `setup` refuses to run twice, so remove those to start over.
 
 **If a faucet sends far more than needed,** send the excess back before `move`: `heir` spends everything left to the unspendable address. Run `satkeep send` to the faucet's return address, `satkeep sign` with two keys and `satkeep broadcast`, as for row R above.
+
+**Wait for the faucet's payment to confirm, then check the balance (`satkeep balance`) before working out the excess.** A faucet can replace its payment with a different amount before it confirms. In December the faucet first showed an unconfirmed 0.05555486 BTC, then replaced it with 0.04877979, which is what confirmed. Its About page says it sends a random amount and changes it on every replacement. An amount read before confirmation can be more than the wallet ends up holding.
