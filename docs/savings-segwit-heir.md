@@ -196,14 +196,14 @@ The same checks as today's Taproot section, on the P2WSH shape, with Liana v15.0
 ## 9. What Brent reruns by hand
 
 After the code PR is merged, the with-a-beneficiary half only. Plain Savings doesn't change, so its runs (rows 1–3, S and R; the Ledger's steps 5–7; the Sparrow import) stand.
-1. **The signet demo** (`docs/signet-demo.md`, "Running it again"):
+1. **The signet demo** (`docs/signet-demo.md`, "Running it again"). **Done on 17 December 2026,** blocks 335,668–335,686, recorded in `docs/signet-demo.md`. Every spend was checked on the chain: the `or_d` script, the witness items in Section 3, and `nSequence` 12 on the heir's spend.
    - `setup`, then fund it from a faucet;
    - `move`: adding a beneficiary moves Savings into the P2WSH wallet;
    - `beneficiary`: 2 of 3, DEVICE + HELPER and PHONE + DEVICE, then the check-in;
    - `heir`: HEIR alone, refused before the delay, then spends at it.
 
    That's rows 4–8 again. It takes about three hours, mostly the heir delay. (`plain` can be skipped.)
-2. **The Ledger on signet** (`docs/ledger-signet.md`, section B, steps 8–12):
+2. **The Ledger on signet** (`docs/ledger-signet.md`, section B, steps 8–12). **Still to do.**
    - register the new wallet on the Ledger, and check it shows the heir path, the delay and 4 keys;
    - the move with Ledger + PHONE;
    - a payment from the wallet with a beneficiary with Ledger + HELPER;
