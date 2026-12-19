@@ -203,7 +203,7 @@ After the code PR is merged, the with-a-beneficiary half only. Plain Savings doe
    - `heir`: HEIR alone, refused before the delay, then spends at it.
 
    That's rows 4–8 again. It takes about three hours, mostly the heir delay. (`plain` can be skipped.)
-2. **The Ledger on signet** (`docs/ledger-signet.md`, section B, steps 8–12). **Still to do.**
+2. **The Ledger on signet** (`docs/ledger-signet.md`, section B, steps 8–12). **Done on 18 December 2026,** blocks 335,814–335,821, recorded in `docs/ledger-signet.md`. Every payment was checked on the chain.
    - register the new wallet on the Ledger, and check it shows the heir path, the delay and 4 keys;
    - the move with Ledger + PHONE;
    - a payment from the wallet with a beneficiary with Ledger + HELPER;

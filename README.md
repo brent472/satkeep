@@ -17,7 +17,7 @@ Pre-alpha. Nothing here touches real bitcoin.
 **Milestone 1 (the Savings rules) is built and tested, and waiting on outside review.**
 - **Regtest:** every allowed path spends and every forbidden case fails, in both shapes, including the full-length heir delay (61,320 blocks).
 - **Signet:** every allowed path was spent on the public test network on 25 October 2026, with HEIR alone refused until a short test heir delay had passed. Savings with a beneficiary was spent again in its P2WSH shape on 17 December ([`docs/signet-demo.md`](docs/signet-demo.md)).
-- **Real hardware:** a Ledger Nano X signed on signet on 29 October ([`docs/ledger-signet.md`](docs/ledger-signet.md)).
+- **Real hardware:** a Ledger Nano X signed on signet on 29 October, and again for Savings with a beneficiary in its P2WSH shape on 18 December ([`docs/ledger-signet.md`](docs/ledger-signet.md)).
 - **Leaving without Satkeep:** Sparrow imported Savings and signed a payment on signet with no Satkeep code; Liana and Bitcoin Core do the same on regtest on every PR.
 
 What's done and what's left, item by item: [`docs/milestone-1-status.md`](docs/milestone-1-status.md). The timelocks are placeholders until an outside Bitcoin reviewer signs off.

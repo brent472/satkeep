@@ -5,7 +5,7 @@ One transaction for each allowed Savings path, in both shapes, on the public sig
 **Test bitcoin only.** Signet coins have no value. The four keys were fresh test keys made by `satkeep keygen` for each run, kept outside the repo, and never printed.
 
 **The current result is two runs:**
-- **Savings with a beneficiary, in P2WSH** (brief 3.43, [`savings-segwit-heir.md`](savings-segwit-heir.md)): the December 2026 rerun, rows 4–8 below. It's the signet half of that note's Section 9. The Ledger half ([`ledger-signet.md`](ledger-signet.md), steps 8–12) is still to do.
+- **Savings with a beneficiary, in P2WSH** (brief 3.43, [`savings-segwit-heir.md`](savings-segwit-heir.md)): the December 2026 rerun, rows 4–8 below. It's the signet half of that note's Section 9. The Ledger half ([`ledger-signet.md`](ledger-signet.md), steps 8–12) was done on 18 December.
 - **Savings with no beneficiary:** the October 2026 run, rows S and 1–3. Plain Savings didn't change, so they stand.
 
 October's rows 4–8 made Savings with a beneficiary in Taproot, as it was before brief 3.43. They're kept as history.
@@ -62,13 +62,13 @@ Public descriptors only, test keys on signet, so anyone can check the addresses 
 **Savings with no beneficiary** (birthday 335,666):
 
 ```
-wsh(sortedmulti(2,[02532b6b/87'/1'/0']tpubDCbrnNaLvi9yeZGyEnGKmYn3LVsvpHmsdkUnTP2NhjUGNbJKjEn7Vw6oEbyM1C3H2DXsF7ZDDPVkiQyA9jMhAfTLQzHT7qk1GePpDpfaMbz/0/*,[26cd4a8b/87'/1'/0']tpubDDGPG9KSnzuRMCKKrjwm7ywDozW9co4SQQZLBxQUHK7ENAr8DfsG7etnSS3G8TdrKfBuN38ECqEAni6R3iDbJRB2YuNJk9zxRPTPGbE96Zi/0/*,[9d253a0d/87'/1'/0']tpubDCxRzcJkd68RWurjQaXVEw2FqvAVbQypuSekJ5MWPzTtqAQZocCL4JFKiiSw1Sk9sYQdR93MTrwLfYp27KMyYmjqsj7HvTjMHFtu77mN5wq/0/*))#vsxxhk6f
+wsh(sortedmulti(2,[02532b6b/87'/1'/0']tpubDCbrnNaLvi9yeZGyEnGKmYn3LVsvpHmsdkUnTP2NhjUGNbJKjEn7Vw6oEbyM1C3H2DXsF7ZDDPVkiQyA9jMhAfTLQzHT7qk1GePpDpfaMbz/<0;1>/*,[26cd4a8b/87'/1'/0']tpubDDGPG9KSnzuRMCKKrjwm7ywDozW9co4SQQZLBxQUHK7ENAr8DfsG7etnSS3G8TdrKfBuN38ECqEAni6R3iDbJRB2YuNJk9zxRPTPGbE96Zi/<0;1>/*,[9d253a0d/87'/1'/0']tpubDCxRzcJkd68RWurjQaXVEw2FqvAVbQypuSekJ5MWPzTtqAQZocCL4JFKiiSw1Sk9sYQdR93MTrwLfYp27KMyYmjqsj7HvTjMHFtu77mN5wq/<0;1>/*))#s06v7270
 ```
 
 **Savings with a beneficiary** (birthday 335,669), in P2WSH:
 
 ```
-wsh(or_d(multi(2,[02532b6b/87'/1'/0']tpubDCbrnNaLvi9yeZGyEnGKmYn3LVsvpHmsdkUnTP2NhjUGNbJKjEn7Vw6oEbyM1C3H2DXsF7ZDDPVkiQyA9jMhAfTLQzHT7qk1GePpDpfaMbz/0/*,[26cd4a8b/87'/1'/0']tpubDDGPG9KSnzuRMCKKrjwm7ywDozW9co4SQQZLBxQUHK7ENAr8DfsG7etnSS3G8TdrKfBuN38ECqEAni6R3iDbJRB2YuNJk9zxRPTPGbE96Zi/0/*,[9d253a0d/87'/1'/0']tpubDCxRzcJkd68RWurjQaXVEw2FqvAVbQypuSekJ5MWPzTtqAQZocCL4JFKiiSw1Sk9sYQdR93MTrwLfYp27KMyYmjqsj7HvTjMHFtu77mN5wq/0/*),and_v(v:pkh([573373f9/87'/1'/0']tpubDDs6CiRAYbbfYipEyJHC8ZCN7jmxJsxPvbqm9a6pjd7WAW9n8FuhZ9wTvG7FY4hZcKDZjLUvbbUiSDdjwFa7Ru2ahhiXQWapQs43eHsGLsX/0/*),older(12))))#3lkxxsuw
+wsh(or_d(multi(2,[02532b6b/87'/1'/0']tpubDCbrnNaLvi9yeZGyEnGKmYn3LVsvpHmsdkUnTP2NhjUGNbJKjEn7Vw6oEbyM1C3H2DXsF7ZDDPVkiQyA9jMhAfTLQzHT7qk1GePpDpfaMbz/<0;1>/*,[26cd4a8b/87'/1'/0']tpubDDGPG9KSnzuRMCKKrjwm7ywDozW9co4SQQZLBxQUHK7ENAr8DfsG7etnSS3G8TdrKfBuN38ECqEAni6R3iDbJRB2YuNJk9zxRPTPGbE96Zi/<0;1>/*,[9d253a0d/87'/1'/0']tpubDCxRzcJkd68RWurjQaXVEw2FqvAVbQypuSekJ5MWPzTtqAQZocCL4JFKiiSw1Sk9sYQdR93MTrwLfYp27KMyYmjqsj7HvTjMHFtu77mN5wq/<0;1>/*),and_v(v:pkh([573373f9/87'/1'/0']tpubDDs6CiRAYbbfYipEyJHC8ZCN7jmxJsxPvbqm9a6pjd7WAW9n8FuhZ9wTvG7FY4hZcKDZjLUvbbUiSDdjwFa7Ru2ahhiXQWapQs43eHsGLsX/<0;1>/*),older(12))))#y0hz0fk6
 ```
 
 ## October 2026: plain Savings, and the Taproot rows kept as history
