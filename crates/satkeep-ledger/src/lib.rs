@@ -49,6 +49,8 @@ pub enum Error {
     NotFound,
     #[error("the Ledger refused: {0}")]
     Refused(String),
+    #[error("the Ledger gave an answer Satkeep doesn't know, as it does when it's locked: unlock it, open the Bitcoin Test app, and try again")]
+    UnknownAnswer,
     #[error("the Ledger gave a mainnet key; open the Bitcoin Test app instead")]
     Mainnet,
     #[error("this Savings wallet's DEVICE key isn't from this Ledger (fingerprint {0}); is it the right Ledger?")]
@@ -266,8 +268,20 @@ fn runtime() -> Result<Runtime, Error> {
 fn refused(e: async_hwi::Error) -> Error {
     match e {
         async_hwi::Error::DeviceNotFound | async_hwi::Error::DeviceDisconnected => Error::NotFound,
+        async_hwi::Error::Device(answer) if is_unknown_status(&answer) => Error::UnknownAnswer,
         other => Error::Refused(other.to_string()),
     }
+}
+
+/// Whether async-hwi's text for a Ledger's answer is a status it doesn't
+/// know. A locked Ledger gives one (`0x5515` in Ledger's SDK).
+///
+/// async-hwi passes the answer on only as the debug text of its client's
+/// `Device { command, status }`, so that text is all there is to go by.
+/// async-hwi is pinned exactly, and `tests/locked.rs` fails if the text
+/// changes.
+fn is_unknown_status(answer: &str) -> bool {
+    answer.starts_with("Device {") && answer.lines().any(|line| line.trim() == "status: Unknown,")
 }
 
 fn signatures_per_input(psbt: &Psbt) -> Vec<usize> {

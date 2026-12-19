@@ -46,6 +46,9 @@ Each one is a placeholder or an observation, written down here as the project ru
   - The move itself is signed under the old wallet's registration.
   - The Ledger shows the move as a payment of everything to one outside address: the new wallet's first address, which `satkeep sign` also shows.
 - **Four keys, no more.** In Savings with a beneficiary the Ledger lists PHONE, DEVICE, HELPER and HEIR. (The Taproot shape, unused since brief 3.43, also had an internal key nobody can sign with, which the Bitcoin app labels `dummy` from version 2.2.2.)
+- **A status Satkeep doesn't know is taken as "not ready".** A locked Ledger answers `0x5515` (`SWO_SEC_PIN_15` in Ledger's SDK), which async-hwi doesn't list, so it arrives as "Unknown".
+  - Satkeep then says to unlock the Ledger, open the Bitcoin Test app and try again (`Error::UnknownAnswer`). Any other status async-hwi doesn't list gets the same message.
+  - async-hwi passes the status on only as text, so Satkeep reads it from that text. async-hwi is pinned exactly, and `tests/locked.rs` fails if the text changes.
 - **Bitcoin app version.** Savings with a beneficiary needs miniscript on SegWit, which the app has had since 2.1.0 (its changelog), and the latest is best. CI uses 2.4.6, the version Satkeep was tested against.
 - **The network fee and amounts.** Every Savings coin is P2WSH, whose signature covers only its own coin's amount. So every PSBT carries each coin's whole previous transaction, which the Ledger checks against the amount it signs, and Satkeep checks too (`check_inputs`).
 
@@ -71,6 +74,9 @@ Each one is a placeholder or an observation, written down here as the project ru
 - **The Ledger's buttons in Speculos** are pressed through Speculos's REST API (`tests/support/approver.rs`). It presses right until one of the screens Ledger's own tests approve on: "Approve", "Register account", "Sign transaction" or "Continue anyway". Then it presses both buttons.
 - **Speculos uses its public default seed,** which holds nothing. The other keys are made fresh in each test.
 - **What a failing test prints:** only the screens it saw, with every long string (keys, addresses, codes) cut out.
+- **`tests/locked.rs`** checks what Satkeep says when the Ledger is locked, for reading the key, registering and signing, and that the same connection works once it's unlocked. A plain `cargo test` runs it.
+  - **It uses a stand-in, not Speculos,** which can't be locked: it always tells the app that the PIN was entered. The stand-in listens on Speculos's port, speaks its protocol and answers `0x5515`; async-hwi's real code reads it.
+  - It can't run while Speculos is running, since both use port 9999.
 - **`satkeep-cli`'s `tests/ledger.rs`** covers the CLI without a Ledger. It checks that a missing, unreadable or wrong-wallet `ledger.json` is refused before any device is contacted, and that the approval code is never shown.
 
 ## Dependencies
