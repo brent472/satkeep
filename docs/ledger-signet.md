@@ -20,11 +20,68 @@ Run everything in one Windows PowerShell window, from `C:\Users\Brent\Documents\
 
 **Paste one command at a time, on an empty prompt.** Pasting several at once, or onto a line that isn't empty, can run them together on one line.
 
-## Results: passed on 29 October 2026
+## Results
 
-**Savings with a beneficiary is P2WSH since brief 3.43** ([`savings-segwit-heir.md`](savings-segwit-heir.md)). In this run it was Taproot, so steps 10–12 below are kept as history and are to be run again on the P2WSH shape (that note's Section 9). Steps 5–7, Savings with no beneficiary, stand.
+**The current result is two runs:**
+- **Savings with a beneficiary, in P2WSH** (brief 3.43, [`savings-segwit-heir.md`](savings-segwit-heir.md)): the December 2026 rerun, steps 8–12. It's the Ledger half of that note's Section 9.
+- **Savings with no beneficiary:** the October 2026 run, steps 5–7. Plain Savings didn't change, so they stand.
 
-**Every step worked as written,** on `main` at `91ce841`, with a real **Ledger Nano X** running **Bitcoin Test 2.5.1**, on signet (blocks 328,592–328,598). Each transaction below was checked against the signet node, and each spends the one before it.
+October's steps 10–12 used the Taproot shape, as it was before brief 3.43. They're kept as history.
+
+### December 2026: Savings with a beneficiary in P2WSH, passed
+
+Run on 18 December 2026, in the evening (19 December UTC), with `satkeep` from main at `24c9d73`, a **Ledger Nano X** running **Bitcoin Test 2.5.1** over USB, and a pruned Bitcoin Core 31.1 signet node on Windows. Steps 1–5 were done again with new keys, 6–7 were skipped, and 8–12 followed.
+
+| Step | What | Approved by | Block | Network fee | Transaction |
+| --- | --- | --- | --- | --- | --- |
+| 5 | Funding, from a public faucet: output 14, 1,979,901 sats | the faucet | 335,814 | — | [`c4236a96…30d0c`](https://mempool.space/signet/tx/c4236a9655a55a1c4f954021683fad805dcf4e120e2e4f97b228c1533ca30d0c) |
+| 9 | The move to the wallet with HEIR: everything, 1,979,585 sats, in one payment | Ledger + PHONE | 335,816 | 316 sats (158 vB) | [`875028e1…6b592`](https://mempool.space/signet/tx/875028e17203b7c3bf0ef998344362a5b64a5ff7e07a3efcea0beabade96b592) |
+| 10 | The new wallet registered on the Ledger, on the second try (below) | Ledger | — | — | — |
+| 11 | The wallet with HEIR pays 1,000 sats to the faucet | Ledger + HELPER | 335,820 | 417 sats (209 vB) | [`7c0fee3a…eba32`](https://mempool.space/signet/tx/7c0fee3a835ce3226730030f63cbfaf64079cfcd10324b65a4c5ed8906ceba32) |
+| 12 | The rest, 1,977,837 sats, back to the faucet | Ledger + PHONE | 335,821 | 331 sats (165 vB) | [`df85ca9d…b62c5`](https://mempool.space/signet/tx/df85ca9df2ce3d4a27b045e0242fc94a053d4348e0919c3c1e23235f38ab62c5) |
+
+**Registering the new wallet (step 10):**
+- **The first try was refused,** because the Ledger had locked itself while it waited. The tool said:
+  ```text
+  error: the Ledger refused: Device {
+      command: 5,
+      status: Unknown,
+  }
+  ```
+- **The second try worked.** With the Ledger unlocked and Bitcoin Test open again, the same command ended with "Registered on your Ledger".
+- **The Ledger showed four keys:** PHONE, DEVICE, HELPER and HEIR, with no fifth `dummy` key as in Taproot. The tool printed "HEIR alone after 12 blocks". The wording of the Ledger's own rules screen wasn't noted.
+
+**Checked on the signet node.** Each transaction was found in its block by its whole ID, and each spends the one before it.
+- **Who signed** was read from the signatures saved in each payment's PSBT, by key fingerprint: PHONE `8fe258ee`, DEVICE (the Ledger) `0bf8ce94`, HELPER `16f3e384`. HEIR (`51f53e52`) signed nothing.
+- **The addresses** are the ones Bitcoin Core derives from the two descriptors below:
+  - the funding pays the first wallet's receive address 0;
+  - the move pays the new wallet's receive address 0, `tb1qczn4ntz3ecx5vl3s4nkc07pvyk6tql2drmu43grnetll9y70j4vs9huyvp`;
+  - step 11's change goes to the new wallet's change address 0.
+- **Steps 11 and 12 spend the P2WSH `or_d` script through its 2 of 3.** Their witness items are 0, two signatures, and the 135-byte script, as in the design note's Section 3. Step 9 spends plain Savings' 105-byte script.
+- **One signature in step 11 is 72 bytes, not 71,** so that payment is 209 vB where the note measured 208. The note expects this from signers that don't pick shorter signatures.
+- **Steps 11 and 12 pay the faucet's own address** (`tb1p4tp4…sdent4`), the funding's output 0.
+
+**Also seen:**
+- **The faucet changed its payment five times before it confirmed:** 0.03921516, 0.03389687, 0.02984921, 0.02352799 and 0.02020037 BTC, then the 0.01979901 that confirmed. These are from Brent's notes: replaced payments never reach the chain. Wait for the confirmation before relying on the amount.
+- **Blocks can be slow.** The node got no block for 29 minutes between 335,813 and 335,814.
+
+**The two wallets.** Public descriptors only, test keys on signet, so anyone can check the addresses. The keys are PHONE, DEVICE, HELPER and HEIR, in that order.
+
+Savings with no beneficiary (birthday 335,813):
+
+```
+wsh(sortedmulti(2,[8fe258ee/87'/1'/0']tpubDD5Lybf5e4fgd5nPGwzzXVcDY8NGHTHdJWhMfQhqMrfDcsXVcTRPj3qQwSCdzEbYWMU1rATELQBtSUAKfkHWzs5hgF32S2nRKuSR6LFrAhH/<0;1>/*,[0bf8ce94/87'/1'/0']tpubDCTSWFS2B2osnPDFhgnz8Q8T4sGbFXcaiKum4GdampgezLqQTWFwPbJ1aPNRQHpcH7zi2LY2D71kgFhi2ctwwRee8C2UrScG6bnRsaY6uZy/<0;1>/*,[16f3e384/87'/1'/0']tpubDDaMjG7sMKGFCdkXqgrM3jiaR7qjeCoQq7We1hwq8F4q3ffYWUk8KiAHZu6bttmkQ8D7pKNPwUQwj4UCCZZm94SPxaSupSrAWZPMKZm8KYS/<0;1>/*))#es2c954e
+```
+
+Savings with a beneficiary (birthday 335,815), in P2WSH:
+
+```
+wsh(or_d(multi(2,[8fe258ee/87'/1'/0']tpubDD5Lybf5e4fgd5nPGwzzXVcDY8NGHTHdJWhMfQhqMrfDcsXVcTRPj3qQwSCdzEbYWMU1rATELQBtSUAKfkHWzs5hgF32S2nRKuSR6LFrAhH/<0;1>/*,[0bf8ce94/87'/1'/0']tpubDCTSWFS2B2osnPDFhgnz8Q8T4sGbFXcaiKum4GdampgezLqQTWFwPbJ1aPNRQHpcH7zi2LY2D71kgFhi2ctwwRee8C2UrScG6bnRsaY6uZy/<0;1>/*,[16f3e384/87'/1'/0']tpubDDaMjG7sMKGFCdkXqgrM3jiaR7qjeCoQq7We1hwq8F4q3ffYWUk8KiAHZu6bttmkQ8D7pKNPwUQwj4UCCZZm94SPxaSupSrAWZPMKZm8KYS/<0;1>/*),and_v(v:pkh([51f53e52/87'/1'/0']tpubDDCU6M6Yoc6vxheEybLVVwcx543soH4QYZ4x6tT1tUson6PQWsMGVfuPJgCEB2xC8RGQCw5WRpRJdYntraB9WhxxwJWrkgJYUbbqLre6Gck/<0;1>/*),older(12))))#qxsh4k7a
+```
+
+### October 2026: passed, with the Taproot steps kept as history
+
+Run on 29 October 2026. **Every step worked as written,** on `main` at `91ce841`, with a real **Ledger Nano X** running **Bitcoin Test 2.5.1**, on signet (blocks 328,592–328,598). Each transaction below was checked against the signet node, and each spends the one before it.
 
 | Step | What | Approved by | Block | Network fee | Transaction |
 | --- | --- | --- | --- | --- | --- |
@@ -158,6 +215,7 @@ Run everything in one Windows PowerShell window, from `C:\Users\Brent\Documents\
     ```powershell
     & $sk --wallet-dir $w2 ledger-register
     ```
+    - The Ledger may have locked itself during the wait: unlock it and open **Bitcoin Test** again first.
     - The Ledger shows the name, the new rules (with `older(12)`) and four keys: PHONE, DEVICE, HELPER and HEIR. (In Taproot, before brief 3.43, it showed a fifth: the internal key nobody can sign with, labelled `dummy`.)
     - Check the keys against the tool's list, and approve.
 11. **The Ledger plus HELPER pays 1,000 sats:**
@@ -192,5 +250,8 @@ Run everything in one Windows PowerShell window, from `C:\Users\Brent\Documents\
 ## Notes
 
 - **If the tool says "no Ledger found",** check that the Ledger is plugged in by USB, unlocked, with Bitcoin Test open, and that Ledger Live is fully closed. Then try again.
+- **The Ledger locks itself while you wait for a confirmation.** Unlock it with its PIN and open **Bitcoin Test** again before each step that uses it (9, 10, 11 and 12 all follow a wait).
+  - If it's locked, the command stops with an error and nothing is registered or signed. In December's version the error read `the Ledger refused: Device { command: 5, status: Unknown, }`, over several lines.
+  - Unlock it, open Bitcoin Test, and run the same command again.
 - **If you decline on the Ledger,** the tool says the Ledger refused, and the PSBT file is unchanged.
 - **Nothing here touches your real bitcoin.** Bitcoin Test uses a different key tree (coin type 1') and refuses mainnet addresses.

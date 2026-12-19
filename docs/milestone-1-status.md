@@ -62,7 +62,7 @@ These weren't in the milestone's list, but were needed for it:
   - the old-phone second key (#26).
 - **RustCrypto on one current generation, Rust 1.87,** and wiping inside the libraries (#25, #27).
 - **The draft exit guide** for family and helpers ([`exit-guide.md`](exit-guide.md)).
-- **A Ledger as DEVICE, step 1:** a Ledger running Bitcoin Test approves Savings payments (#31). It's tested against Ledger's emulator in CI, and passed with a real Nano X on signet on 29 October (below).
+- **A Ledger as DEVICE, step 1:** a Ledger running Bitcoin Test approves Savings payments (#31). It's tested against Ledger's emulator in CI, and passed with a real Nano X on signet on 29 October, and again in the P2WSH shape on 18 December (below).
 
 ## Open decisions
 
@@ -101,7 +101,7 @@ You did both on 25 October, on your Windows PC, with the step lists this page ha
 
 ## The Ledger on signet: done
 
-You ran [`ledger-signet.md`](ledger-signet.md) on 29 October, on `main`, with a real Ledger Nano X and Bitcoin Test 2.5.1. Every step worked as written; the results are in [`ledger-signet.md`](ledger-signet.md#results-passed-on-29-october-2026).
+You ran [`ledger-signet.md`](ledger-signet.md) on 29 October, on `main`, with a real Ledger Nano X and Bitcoin Test 2.5.1. Every step worked as written; the results are in [`ledger-signet.md`](ledger-signet.md#results). You ran the with-a-beneficiary steps again in the P2WSH shape (brief 3.43) on 18 December, and they passed. October's Taproot steps below are history.
 
 - **Without a beneficiary:** the Ledger showed and gave its key, and registered the wallet. The Ledger plus PHONE paid ([`40a16019…3b619`](https://mempool.space/signet/tx/40a1601992561bfcda9554502490cdd6d2a05ce37aea775a30cabccf57f3b619)), and the Ledger alone was refused.
 - **Adding a beneficiary:** the Ledger approved the move ([`1daacb8c…35ef9`](https://mempool.space/signet/tx/1daacb8c129c1f859c8be9e394c32df8ea92c95f5200e6cdf5f70cfe50935ef9)) and registered the new wallet. The Ledger plus HELPER paid from it ([`bb9820c4…32a9b`](https://mempool.space/signet/tx/bb9820c41962315c23dc8e0501c7627c69ca5dda1c60b0e8399c1ea371332a9b)).
