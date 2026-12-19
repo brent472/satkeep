@@ -49,7 +49,7 @@ Run on 18 December 2026, in the evening (19 December UTC), with `satkeep` from m
   }
   ```
 - **The second try worked.** With the Ledger unlocked and Bitcoin Test open again, the same command ended with "Registered on your Ledger".
-- **The Ledger showed four keys:** PHONE, DEVICE, HELPER and HEIR, with no fifth `dummy` key as in Taproot. The tool printed "HEIR alone after 12 blocks". The wording of the Ledger's own rules screen wasn't noted.
+- **The Ledger showed four keys:** PHONE, DEVICE, HELPER and HEIR, with no fifth `dummy` key as in Taproot. The tool printed "HEIR alone after 12 blocks". Before the keys, the Ledger's rules screen showed the wallet's rules as one line with `older(12)` in it (confirmed by Brent on 19 December).
 
 **Checked on the signet node.** Each transaction was found in its block by its whole ID, and each spends the one before it.
 - **Who signed** was read from the signatures saved in each payment's PSBT, by key fingerprint: PHONE `8fe258ee`, DEVICE (the Ledger) `0bf8ce94`, HELPER `16f3e384`. HEIR (`51f53e52`) signed nothing.
