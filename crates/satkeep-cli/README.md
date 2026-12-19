@@ -144,7 +144,7 @@ satkeep sign --psbt pay.psbt --ledger     # the Ledger shows the payment; approv
 
 ## A Satochip card as DEVICE
 
-DEVICE can be a Satochip card on a USB card reader, in plain Savings and in Savings with a beneficiary (P2WSH with ECDSA since brief 3.43; Milestone 3, Part A, steps 2 and 3). The card signs only as DEVICE, in the 2 of 3, never as HEIR. How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md).
+DEVICE can be a Satochip card on a USB card reader, in plain Savings and in Savings with a beneficiary (P2WSH with ECDSA since brief 3.43; Milestone 3, Part A, steps 2 and 3). The card signs only as DEVICE, in the 2 of 3, never as HEIR. How it works, every assumption, and the steps on a real test card are in [`satkeep-satochip`](../satkeep-satochip/README.md). Step-by-step on signet: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
 
 ```text
 satkeep card-key                          # type the card's PIN; use the key as --device
