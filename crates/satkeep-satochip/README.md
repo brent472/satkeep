@@ -148,7 +148,7 @@ So on the real card, as in the simulated tests:
 - it can't approve a payment alone;
 - a wrong PIN signs nothing.
 
-The PIN was typed only at `satkeep`'s prompt, and nothing above is secret. Signet with the card is Part A, step 5.
+The PIN was typed only at `satkeep`'s prompt, and nothing above is secret. Signet with the card is Part A, step 5: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
 
 ## Step 1: findings
 
