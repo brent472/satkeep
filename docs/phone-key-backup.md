@@ -176,6 +176,10 @@ Verdicts are from vendor docs, specs and firmware source. **No hardware was test
 
 ### 3.3 The Satkeep card
 
+Two parts: the card we'd design, and what a Satochip, the candidate for card version 1, can do.
+
+#### The goal: a card built for it
+
 The survey points to two good options:
 - **FIDO CTAP2 `hmac-secret` (WebAuthn PRF).** The card keeps a per-credential secret and returns HMAC-SHA-256(secret, salt) only after user verification. It's repeatable, and it's a published standard with phone support ([Yubico on PRF](https://developers.yubico.com/WebAuthn/Concepts/PRF_Extension/); whether iOS exposes it for NFC keys is **unconfirmed**).
 - **HPKE decapsulation** with a key that can't leave the card. This has one advantage: backing up needs only the card's public key, so it works without the card present.
@@ -185,6 +189,214 @@ Either way the card needs:
 - a secure channel over NFC;
 - limited fingerprint and PIN retries;
 - no fingerprint enrolment without an existing fingerprint or PIN.
+
+#### Card version 1, on a Satochip
+
+Milestone 3, Part B, step 1. **Options and a recommendation, not a decision:** Brent decides and the outside reviewer checks, before any code. Nothing was sent to a card for this.
+
+**How it was checked.** From the applet's source at two versions:
+- **v0.12,** the version on the test card and on the shop cards sold today: [`CardEdge.java`](https://github.com/Toporin/SatochipApplet/blob/v0.12/src/org/satochip/applet/CardEdge.java).
+- **v0.16-0.2,** a pre-release, with shop cards planned for early 2027: [`Satochip.java`](https://github.com/Toporin/SatochipApplet/blob/v0.16-0.2/src/main/java/org/satochip/applet/Satochip.java).
+
+Claims about the applet name the instruction (`0x6D`) and the method in that file. They hold for both versions unless one is named. Satochip's own answers of 16 December 2026 are in [`crates/satkeep-satochip/README.md`](../crates/satkeep-satochip/README.md).
+
+**The same whenever the card itself locks the backup** (options 1 to 5):
+- **Cloud backup + stolen card, without the PIN: nothing.** Each command that could give the secret checks the PIN first, and five wrong PINs lock the card for good.
+- **Cloud backup + stolen card + PIN: everything.** They open the backup, and the card signs as DEVICE, so that's 2 of the 3 Savings keys. Only option 6 changes that.
+- **No screen.** The card can't show that it's being asked to open a backup. Any app that has the PIN can ask, as often as it likes, until the card is reset or taken away.
+- **The wrong card can be told apart before the PIN** (R6). The card signs with its own identity key, the authentikey, when the secure channel opens (`0x81`, `InitiateSecureChannel`), so the backup's device id can come from that key.
+- **A lost, locked or factory-reset card opens nothing.** The owner makes a new backup under a new second key (2.2).
+- **iPhone:** Satochip publishes a [Swift SDK](https://github.com/Toporin/SatochipSwift) that talks to its cards over NFC, and it has `0x6D` (`cardBip32GetExtendedkey`). So an iPhone should be able to do it. **Unconfirmed** with our card and our app (Part C, step 4 tries it).
+- **The seed is imported** (`0x6C`, `importBIP32Seed`), so whatever device made it knew it at that moment. That device could work out DEVICE's key, and every secret derived from the seed, then and later, with no card and no PIN. If it kept a copy, or the owner wrote the seed down, that copy is as good as the card for DEVICE's key. Whether it also opens the backup depends on the option: see "The seed, option by option".
+
+**Option 1. A key derived at its own hardened path**
+
+The phone asks for the key at a path used for nothing else, and the card returns a public key and a 32-byte **chain code** (`0x6D`, `getBIP32ExtendedKey`). The chain code is the secret.
+
+- **Against 3.1: passes all three.**
+  - *Only the card:* with every step of the path hardened, the chain code can't be worked out from any other public key, only from the seed.
+  - *The same every time:* it's plain BIP32. The test card's `tpub` at `m/87'/1'/0'`, which includes a chain code, was identical on 16 and 19 December 2026.
+  - *After the PIN:* yes.
+- **Works on today's cards:** yes, v0.12 and v0.16. No change to the applet.
+- **Is it TAPSIGNER's method, rated weak in 3.2?** The same idea, with two of its three problems gone:
+
+  | TAPSIGNER's problem | On a Satochip |
+  | --- | --- |
+  | It slows down after wrong guesses but never wipes | Gone: five tries, then locked for good |
+  | `derive` moves the card's signing path | Gone: the path is sent with each request, and nothing has to be moved back |
+  | The secret is only as private as an xpub | **Still there.** A chain code is treated as public: Satochip's Python client prints it on request, and logs xpubs when debug logging is on |
+
+- **Making the last one smaller:** put the backup's random wallet id into the path, as five hardened steps after a fixed start (seven steps; the card allows ten). Each backup then has its own secret, at a path no ordinary wallet would ever read. It's close to what `hmac-secret` does with its salt: each hardened step is an HMAC-SHA512 over a private key that never leaves the card.
+- **Another app with the PIN** could read the secret, if it knows the path. The wallet id is in the backup's plain header, so it needs the backup file too. With the file, the card and the PIN, it opens the backup.
+- **Exit kit: works.** The command is open source, and Satochip's Python client ([pysatochip](https://github.com/Toporin/pysatochip), `satochip-bip32-get-extendedkey`) reads the chain code at any path. Our format spec would have to fix the path, and `satkeep-restore` would need card support.
+- **The seed:** whoever has it can work out the secret for every backup this card ever locks.
+
+**Option 2. A signature used as a key**
+
+- **Against 3.1: fails, because it can't be relied on to repeat.**
+  - *ECDSA* (`0x7A`, `SignTransactionHash`; on v0.12 also `0x6E`, `signMessage`): the applet calls the chip's own `ALG_ECDSA_SHA_256` and never chooses the nonce. Java Card's [API page](https://docs.oracle.com/en/java/javacard/3.1/jc_api_srvc/api_classic/javacard/security/Signature.html) doesn't say whether it's random or fixed. Whether the test card repeats is **unconfirmed** (test A below). Even if it did, nothing promises that the next card will.
+  - *Schnorr* (`0x7B`, `SignSchnorrHash`; v0.16 only): **never repeats.** It mixes 32 fresh random bytes into every nonce.
+- **Works on today's cards:** no, unless test A shows repeats, and then only as a habit of that chip.
+- **Another app with the PIN** could ask for the same signature. The card signs any 32-byte hash and can't show a message, so 3.2's main protection, an unmistakable message on the device, isn't there.
+- **iPhone and exit kit:** possible in the same way as option 1, but only if the signature repeats.
+- **The seed:** whoever has it could work out the signing key, but not signatures that use a random nonce.
+
+**Option 3. ECDH, or encrypt and decrypt**
+
+No command does ECDH or decryption for the host with a key that only the card knows. Everything the applet has:
+
+| Command | What it does | Why it can't simply be used |
+| --- | --- | --- |
+| Secure channel, `0x81` (`InitiateSecureChannel`) | ECDH with a key made fresh each time | Changes every session, and the result only encrypts the channel |
+| Import from a SeedKeeper, `0xAC` (`importEncryptedSecret`) | ECDH between the card's identity key and one trusted public key | Decrypts only a seed or a 2FA secret, into the card. Nothing is returned |
+| 2FA messages, `0x76` (`CryptTransaction2FA`) | AES-128 encrypt and decrypt with the 2FA key | **The host already knows the key:** it sent it, in the clear inside the channel (`0x79`, `set2FAKey`). It works only while 2FA is on |
+| MuSig2, `0x7E` and `0x7F` (v0.16) | Encrypts a nonce under a key made on the card | The card decrypts it only for its own use, and the nonce is random |
+
+- **Against 3.1:** the 2FA key repeats and needs the PIN, but whatever set it knows it too. And while 2FA is on, the card won't sign without a code made from that same key. If the key is locked in the backup, the card can't approve a payment until the backup is open. That breaks the lost-phone route to Savings, the card with the helper. The crate refuses a card with 2FA on.
+- **A roundabout way exists, on paper.** The phone encrypts a random 2FA secret to the card's identity key, forgets it, and keeps the encrypted copy in the backup. To unlock, the card imports it (`0xAC`), gives back a value made from it (`0x76`), and 2FA is switched off again (`0x78`). The identity key is made on the card, so this one wouldn't depend on the seed.
+  - The public key it needs can be set only before the card has its seed (`0xAA`, `importTrustedPubkey`).
+  - Stopping halfway, such as by lifting the card off the phone, leaves the card unable to sign until 2FA is switched off, with a code made from the same secret.
+  - It's a use nobody designed the card for. Not recommended, and **unconfirmed** on a card.
+- **Works on today's cards:** only the roundabout way, untested.
+- **Another app with the PIN** could do the same steps, if it has the backup file.
+- **iPhone:** several commands in one tap, where a broken tap does harm. **Unconfirmed.**
+- **Exit kit:** pysatochip has these commands, but the steps are easy to get wrong.
+
+**Option 4. A secret stored on the card**
+
+*In the Satochip applet itself,* two places can hold a random secret. Both work on today's cards, and neither depends on the seed:
+- **The card's label** (`0x3D`, `cardLabel`), up to 64 bytes. It's the card's name: wallet apps show it, and any app with the PIN can overwrite it, which would lose the backup. **No.**
+- **One of the 16 imported-key slots** (`0x32`, `ImportKey`). The phone makes a random private key, imports it and forgets it. Its **public key** is then the secret, read back after the PIN (`0x35`, `getPublicKeyFromPrivate`). Like option 1, it relies on keeping something secret that's meant to be public. It's also weaker than option 1 in two ways: any app with the PIN can read it without the backup file, or erase it (`0x33`). Its one advantage is that a copy of the seed doesn't reveal it.
+
+*[SeedKeeper](https://github.com/Toporin/Seedkeeper-Applet)* is Satochip's separate applet for storing secrets, read at v0.2-0.1 (`SeedKeeper.java`):
+- It can make a random secret on the card (`0xA3`, `generateRandomSecret`) and return HMAC-SHA512 of it with a salt, after the PIN (`0xAF`, `deriveMasterPassword`). On the face of it, that's `hmac-secret`.
+- **The catch:** it derives only from secrets marked as exportable. So any app with the PIN can also read the stored secret itself (`0xA2`, `exportSecret`), and from then on doesn't need the card.
+- **Could one card carry both?** In principle. They're separate applets with separate ids and separate PINs, and a [community guide](https://gist.github.com/openoms/510b2876cab19e15c4190456ea8aad82) says they can share a card. **Today's shop cards can't:** they're locked, so nothing can be added. A custom Satkeep card could, if Satochip or another maker loads both before locking it. Whether both fit in the chip's memory is **unconfirmed**. The owner would have two PINs, unless the app sets them to be the same.
+- **iPhone:** the same SDK supports it. **Exit kit:** Satochip's own open-source apps and pysatochip can read it.
+- **The seed:** a secret made by SeedKeeper doesn't depend on it.
+
+**Option 5. A small addition to the applet, or a FIDO applet beside it**
+
+- **What to ask Satochip for:** one new command, behind the PIN, that takes a 32-byte salt and returns an HMAC of it under a secret that:
+  - the card makes itself, with its own random generator, separate from the seed;
+  - no command ever exports;
+  - is erased with the seed and by a factory reset.
+
+  The answer is signed by the card's identity key, as `0x6D`'s is.
+- **What it would take:** little code, since the applet already has HMAC-SHA512 (`HmacSha512.java`) and a random generator. It also needs tests, a new protocol version, support in Satochip's client libraries, a review, and cards that ship with it.
+- **Against 3.1: passes all three,** and it's made for the job.
+- **Works on today's cards:** no. Shop cards are locked, and v0.16 doesn't have it. v0.16's new `0x30` (`getRandom`) only returns random bytes, different each time.
+- **The other way: a standard FIDO2 applet beside Satochip** on a custom card. One open-source example, [FIDO2Applet](https://github.com/BryanJacobs/FIDO2Applet), lists `hmac-secret` as implemented, and lists as working the same chip that Satochip recommends for v0.16 (NXP J3R180). It's a published standard, so it's the best of all for the exit kit. We haven't reviewed it. Memory and a second PIN are open, as for SeedKeeper.
+- **Another app with the PIN** could ask for the secret for a salt it knows, so it needs the backup file. It can never take the card's own secret away. With no screen, the card can't refuse.
+- **iPhone:** for our own command, as option 1. For FIDO, Yubico's [iOS SDK](https://github.com/Yubico/yubikit-swift) has `hmac-secret` in its code; using it over NFC with a card like this is **unconfirmed**.
+- **Exit kit:** our own command works with open tools only once someone writes one. FIDO works with existing tools.
+- **The seed:** doesn't reveal the secret.
+
+**Option 6. Don't lock the backup with the card**
+
+The card approves payments, and another second key locks the backup: an old phone or tablet, or a Trezor. This is brief 3.34's rule for the Ledger, and **it's how things stand today.**
+
+- **Works on today's cards:** yes. There's nothing to build.
+- **Cloud backup + stolen card, even with its PIN:** the backup stays shut. The thief has DEVICE, one key of three. Of all the options, only this one gives that.
+- **Another app with the PIN:** nothing about the backup. It can still get signatures.
+- **iPhone and exit kit:** whatever the other key gives (3.2, and [`restore-tool.md`](restore-tool.md), section 5).
+- **The seed:** a copy of it gives DEVICE, but doesn't open the backup.
+- **Its weakness is the owner's side.** Someone who has only the card has no backup. Unless they wrote down the phone key's words (R12), a lost phone means moving Savings with the card and the helper, and losing the everyday pocket. If Satkeep is gone too, the card is one key of three, and Savings waits for the heir path, if there is one.
+
+**The seed, option by option**
+
+| Option | What a copy of the seed gives, with the cloud backup |
+| --- | --- |
+| 1 | DEVICE and the backup's secret: **2 of 3, with no card and no PIN.** Changing the phone key doesn't help while the card keeps that seed |
+| 2 | DEVICE, and the secret too if signatures are deterministic |
+| 3, 4, 5 | DEVICE only: one of three. But in option 3, and in option 4's label and key slot, the phone made that secret too, so a phone that was already taken over at setup knew it. In option 5, and in SeedKeeper when it makes its own, no phone ever does |
+| 6 | DEVICE only |
+
+For option 1, the phone that makes the seed already holds the phone key, which is all the backup protects. So at that moment the lock gives it nothing new. The risk is later: **if that phone turns out to have been taken over, the owner must replace the card or reset it with a new seed, not only change the phone key.** How a real card's seed gets made is already an open decision in the crate's README, and option 1 makes it matter more.
+
+**One check that every option needs.** When the backup is made, the phone must know that the secret came from the real card. A fake card can't make DEVICE's signatures, but it could hand over a secret that its maker knows. So the answer must be signed by the same identity key as DEVICE's, and that key checked against Satochip's certificate. The certificate check is still pending on the test card.
+
+**Comparison**
+
+| Option | Meets 3.1? | Today's shop cards (v0.12) | Cloud + stolen card, no PIN | Another app that has the PIN | iPhone over NFC | Exit kit without Satkeep | Safe if the seed is copied? |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **1. Own hardened path** | Yes | **Yes** | Nothing | The secret, if it also has the backup file | Should work; unconfirmed | Yes | **No** |
+| **2. Signature as a key** | No: not known to repeat (ECDSA), never repeats (Schnorr) | No | Nothing | The same signature, if it repeats | Only if it repeats | Only if it repeats | Not if it repeats |
+| **3. ECDH, 2FA** | Not as designed; a roundabout way on paper | Untested | Nothing | The secret, if it also has the backup file | Risky: a broken tap can stop the card signing | Hard | Yes |
+| **4a. Label or key slot** | Yes, weakly | Yes | Nothing | **The secret, or it can erase it** | Should work; unconfirmed | Yes | Yes |
+| **4b. SeedKeeper on the same card** | Yes, but the secret can be exported | No: a custom card | Nothing | **The stored secret itself** | Should work; unconfirmed | Yes | Yes |
+| **5. New command, or FIDO** | **Yes** | No: new cards | Nothing | An answer, if it also has the backup file. Never the card's secret | Should work; unconfirmed | FIDO: yes. Our own: needs a tool | **Yes** |
+| **6. Another key locks it** | Not asked of the card | **Yes** | Nothing, **even with the PIN** | Nothing | Depends on the other key | Depends on the other key | **Yes** |
+
+**Recommendation**
+
+1. **Now: option 6.** It's true today, it needs no code, and it's the safest if the card and its PIN are stolen together. The app would offer the card only alongside a key that can lock the backup.
+2. **For the cards people can buy today: option 1, with the wallet id in the path, as the one to put to the outside reviewer.** It's the stronger of the two that pass 3.1 on a locked shop card. The other, a key slot, can be read without the backup file, and can be erased. It should go ahead only if:
+   - the reviewer accepts a chain code as the secret;
+   - it's decided how a real card's seed is made;
+   - the card's identity is checked when the backup is made;
+   - tests B and C pass.
+3. **For Satkeep's own card: option 5.** Ask Satochip now, because v0.16 cards are planned for early 2027 and a locked card can't be changed later. The backup format gives each lock its own method, so a later card can use the better lock without changing the first one.
+
+**Why not stay on option 6 for good?** Many people will buy the card because they have no old phone. Asking them for a third device means some will have no backup at all, and that's a likelier loss than the ones option 1 leaves open. **Why isn't option 1 simply "weak", like TAPSIGNER?** Because five wrong PINs lock the card, and because the app best placed to misuse the lock is on the phone that already holds the phone key. What's left is a copied seed, or other software that has the card, the PIN and the backup file.
+
+**Questions for Satochip**
+
+1. On your shop cards, does the chip's ECDSA use a random nonce, or can the same hash give the same signature twice?
+2. Will `0x6D` keep returning the same chain code for the same seed and path in every future version?
+3. Would you add a command like option 5's? Could it be in the cards planned for early 2027?
+4. Could you make a custom card with a second applet (SeedKeeper or FIDO2) loaded before it's locked? Do both fit?
+5. Which chip is in the v0.12 shop cards? Has anyone tested whether a stolen card's seed, or the derived keys v0.12 keeps in its memory, can be read out in a lab?
+6. Does v0.12 work over NFC with an iPhone, and how long does a seven-step path take?
+
+**Tests for later, on the test card `2f2817b2` only**
+
+Nothing here was run on a card. Test A's commands were tried on regtest with a test key file in place of the card. The PIN is typed only at `satkeep`'s prompt. **Never type a wrong one on purpose:** five in a row lock the card for good.
+
+**Test A: do ECDSA signatures repeat?** It works with today's `satkeep`, on regtest. It signs one payment twice and compares.
+
+1. Do steps 0 to 3 of "On the test card" in [`crates/satkeep-satochip/README.md`](../crates/satkeep-satochip/README.md), with one change in step 0, so this has its own folder:
+
+   ```powershell
+   $env:SATKEEP_HOME = "$env:USERPROFILE\.satkeep-card-repeat"
+   ```
+
+2. Prepare one payment, and copy it:
+
+   ```powershell
+   & $tf send --to $burn --amount 1 --out repeat-a.psbt
+   Copy-Item repeat-a.psbt repeat-b.psbt
+   ```
+
+3. Sign each copy with the card. Answer `y`, then type the PIN. Take the card off the reader and put it back in between.
+
+   ```powershell
+   & $tf sign --psbt repeat-a.psbt --card
+   ```
+
+   ```powershell
+   & $tf sign --psbt repeat-b.psbt --card
+   ```
+
+4. Compare the two signatures:
+
+   ```powershell
+   $sigs = foreach ($f in "repeat-a.psbt", "repeat-b.psbt") { (& $bcli -regtest decodepsbt (Get-Content $f -Raw).Trim() | ConvertFrom-Json).inputs[0].partial_signatures.PSObject.Properties.Value }
+   $sigs
+   $sigs[0] -eq $sigs[1]
+   ```
+
+   **`False`** settles it: the card's signatures are random, and option 2 is out. **`True`** means only that this card repeated once. Don't broadcast either copy. Send back what it prints; nothing in it is secret.
+
+**Test B: the option 1 path.** It needs a small read-only command first, in its own PR, if option 1 is chosen. Then:
+
+1. Put the card on the reader and run the command. It reads a made-up seven-step path, never one that locks a real backup.
+2. Take the card off, put it back, and run it again.
+3. Send back both results: whether the secret was the same (as a yes or no, not the secret), and how long each read took. v0.12 remembers derived keys, so the first read is the one that counts.
+
+**Test C: the same over NFC, on your iPhone.** Part of Part C, step 4, in the TestFlight build: the same path, the same answer as test B on the reader, and whether it finishes in one tap.
+
+**Test D: the certificate check.** Still pending from Part A, step 1. Every option that uses the card needs it.
 
 ## 4. Encryption library
 
