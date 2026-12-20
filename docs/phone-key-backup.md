@@ -192,7 +192,9 @@ Either way the card needs:
 
 #### Card version 1, on a Satochip
 
-Milestone 3, Part B, step 1. **Options and a recommendation, not a decision:** Brent decides and the outside reviewer checks, before any code. Nothing was sent to a card for this.
+Milestone 3, Part B, step 1. Nothing was sent to a card for this.
+
+**Where it stands (Brent, 19 December 2026): option 1 goes to the outside reviewer, for the cards people can buy today.** No code until the reviewer has checked it. Until then option 6 stays in force: the card approves payments, and another second key locks the backup.
 
 **How it was checked.** From the applet's source at two versions:
 - **v0.12,** the version on the test card and on the shop cards sold today: [`CardEdge.java`](https://github.com/Toporin/SatochipApplet/blob/v0.12/src/org/satochip/applet/CardEdge.java).
@@ -226,7 +228,7 @@ The phone asks for the key at a path used for nothing else, and the card returns
   | `derive` moves the card's signing path | Gone: the path is sent with each request, and nothing has to be moved back |
   | The secret is only as private as an xpub | **Still there.** A chain code is treated as public: Satochip's Python client prints it on request, and logs xpubs when debug logging is on |
 
-- **Making the last one smaller:** put the backup's random wallet id into the path, as five hardened steps after a fixed start (seven steps; the card allows ten). Each backup then has its own secret, at a path no ordinary wallet would ever read. It's close to what `hmac-secret` does with its salt: each hardened step is an HMAC-SHA512 over a private key that never leaves the card.
+- **Making the last one smaller:** put the wallet's random id into the path, as five hardened steps after a fixed start (seven steps; the card allows ten). Each wallet then has its own secret, at a path no ordinary wallet would ever read. It's close to what `hmac-secret` does with its salt: each hardened step is an HMAC-SHA512 over a private key that never leaves the card.
 - **Another app with the PIN** could read the secret, if it knows the path. The wallet id is in the backup's plain header, so it needs the backup file too. With the file, the card and the PIN, it opens the backup.
 - **Exit kit: works.** The command is open source, and Satochip's Python client ([pysatochip](https://github.com/Toporin/pysatochip), `satochip-bip32-get-extendedkey`) reads the chain code at any path. Our format spec would have to fix the path, and `satkeep-restore` would need card support.
 - **The seed:** whoever has it can work out the secret for every backup this card ever locks.
@@ -339,6 +341,15 @@ For option 1, the phone that makes the seed already holds the phone key, which i
 3. **For Satkeep's own card: option 5.** Ask Satochip now, because v0.16 cards are planned for early 2027 and a locked card can't be changed later. The backup format gives each lock its own method, so a later card can use the better lock without changing the first one.
 
 **Why not stay on option 6 for good?** Many people will buy the card because they have no old phone. Asking them for a third device means some will have no backup at all, and that's a likelier loss than the ones option 1 leaves open. **Why isn't option 1 simply "weak", like TAPSIGNER?** Because five wrong PINs lock the card, and because the app best placed to misuse the lock is on the phone that already holds the phone key. What's left is a copied seed, or other software that has the card, the PIN and the backup file.
+
+**Questions for the outside reviewer, on option 1**
+
+1. **The secret.** Is a BIP32 chain code good enough as the secret that locks the backup, when wallet software treats chain codes as public? Every step of its path is hardened, the path is used for nothing else, and the result goes through HKDF (2.1).
+2. **The path.** Is it right to put the wallet id in the path, so that each wallet has its own secret? The id isn't secret: it's in the backup's plain header. Every backup of one wallet, locked by the same card, then shares that secret.
+3. **The seed.** The backup's secret and DEVICE's key come from the same imported seed, so a copy of the seed plus the cloud backup is 2 of 3. Is that acceptable, and under what rules for making the seed? If the phone makes it, is wiping it straight afterwards enough?
+4. **A fake card.** When the backup is made, is it enough to check that the answer is signed by the same identity key as DEVICE's, and that key against Satochip's certificate?
+5. **A stolen card in a lab.** Five wrong PINs lock the card, but v0.12 also keeps derived keys in its memory, encrypted, and Satochip's README says its HMAC-SHA512 runs in software and could matter for side-channel attacks. Does using the card to lock the backup make that worse than it already is for signing?
+6. **The trade.** Is a backup locked this way better for someone who has only the card than no backup at all?
 
 **Questions for Satochip**
 

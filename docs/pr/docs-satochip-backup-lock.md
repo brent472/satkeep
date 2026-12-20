@@ -1,17 +1,17 @@
-How a Satochip card could lock the phone key's backup: the options, for Brent to decide (Milestone 3, Part B, step 1). **Docs only.** No code, and nothing was sent to any card.
+How a Satochip card could lock the phone key's backup: the options, and the one going to the outside reviewer (Milestone 3, Part B, step 1). **Docs only.** No code, and nothing was sent to any card.
 
 ## What changed
 
-`docs/phone-key-backup.md`, Section 3.3. What was there stays, as the goal for a card we'd design. A new part, **Card version 1, on a Satochip**, measures six options against Section 3.1 and ends with a comparison table, a recommendation, questions for Satochip, and tests to run later.
+`docs/phone-key-backup.md`, Section 3.3. What was there stays, as the goal for a card we'd design. A new part, **Card version 1, on a Satochip**, measures six options against Section 3.1 and ends with a comparison table, a recommendation, questions for the outside reviewer and for Satochip, and tests to run later.
 
 ## The short version
 
-- **Works on today's locked cards:** a key derived at its own hardened path (option 1). The card's answer repeats, comes only after the PIN, and locks for good after five wrong tries, which TAPSIGNER doesn't do. Putting the backup's wallet id into the path means an app needs the backup file too. Its main weakness: a copy of the card's seed, with the cloud backup, is 2 of 3.
+- **Works on today's locked cards:** a key derived at its own hardened path (option 1). The card's answer repeats, comes only after the PIN, and locks for good after five wrong tries, which TAPSIGNER doesn't do. Putting the wallet id into the path means an app needs the backup file too. Its main weakness: a copy of the card's seed, with the cloud backup, is 2 of 3.
 - **Doesn't work:** signatures as a key (v0.16's Schnorr never repeats; whether the chip's ECDSA does is unconfirmed) and the applet's ECDH or 2FA commands.
 - **Best, but only on new cards:** a small command like FIDO's `hmac-secret`, or a FIDO2 applet beside Satochip.
 - **Recommendation:** stay with option 6 now, where another key locks the backup. Put option 1 to the outside reviewer for today's cards. Ask Satochip for option 5 now, before the v0.16 shop cards are made.
 
-This is a recommendation, not a decision. It changes nothing in the brief or the milestone.
+**Brent's choice (19 December 2026):** option 1 goes to the outside reviewer, for today's cards. The section now says so, and lists six questions for the reviewer. No code until they've checked it; option 6 stays in force until then. The brief and the milestone aren't changed here.
 
 ## How it was checked
 
