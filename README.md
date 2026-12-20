@@ -112,6 +112,7 @@ Satkeep holds keys, so every dependency is a risk worth weighing.
 Every pull request runs [CI](.github/workflows/ci.yml):
 - the build, `cargo clippy -D warnings` and the tests, including the regtest tests on throwaway nodes
 - `cargo deny check`
+- a check that the crates the iPhone app will use bring in no desktop device library and no simulated card or device
 - a 60-second run of each fuzz target in [`fuzz/`](fuzz/)
 
 The [Ledger](.github/workflows/ledger.yml) workflow runs `satkeep-ledger`'s tests against Ledger's Speculos emulator on every pull request and every push to main; a PR that changes nothing those tests use passes it in seconds.

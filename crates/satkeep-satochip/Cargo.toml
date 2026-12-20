@@ -8,6 +8,11 @@ publish.workspace = true
 license.workspace = true
 
 [features]
+# A card on a USB card reader, through the operating system's smart card
+# service (`pcsc`). The CLI turns it on. Off by default, because `pcsc` is for
+# desktop card readers: on the iPhone, the app brings its own `Transport`,
+# over NFC.
+card-reader = ["dep:pcsc"]
 # A software Satochip that speaks the applet's protocol, for tests. The CLI,
 # and any release build, leaves it out.
 simulated-card = []
@@ -15,7 +20,7 @@ simulated-card = []
 [dependencies]
 satkeep-savings = { path = "../satkeep-savings" }
 thiserror.workspace = true
-pcsc = "2.9.0"
+pcsc = { version = "2.9.0", optional = true }
 aes = "0.9.2"
 cbc = { version = "0.2.1", features = ["alloc", "block-padding"] }
 getrandom = "0.2.17"
