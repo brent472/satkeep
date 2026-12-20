@@ -15,7 +15,6 @@ is kept, so it shows up as a difference.
 
 import pathlib
 import re
-import subprocess
 import sys
 
 
@@ -48,11 +47,14 @@ def swift_calls(source):
 
 
 def library_calls(library):
-    symbols = subprocess.run(["nm", "-g", library], check=True, capture_output=True, text=True).stdout
+    # Read straight from the file, where every symbol's name ends in a zero
+    # byte: Apple's nm fails on a static library that Rust made. This can only
+    # find too much, never miss a call the app could link to.
     # _fn_ is UniFFI's name for anything it offers: functions, methods,
     # constructors. From any crate, not just this one.
-    names = set(re.findall(r"\b_?(uniffi_\w+?_fn_\w+)", symbols))
-    return [f"symbol {name}" for name in sorted(names)]
+    contents = pathlib.Path(library).read_bytes()
+    names = set(re.findall(rb"(?<=\0)_?(uniffi_\w+?_fn_\w+)(?=\0)", contents))
+    return [f"symbol {name.decode()}" for name in sorted(names)]
 
 
 def main():

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The crates the iPhone app will use must not bring in a desktop device
-# library, the node client, UniFFI's generator or a simulated card or device. Reads Cargo's own
-# answer for each crate built on its own, with its default features and
-# without its test dependencies; compiles nothing.
+# library, the node client, UniFFI's generator or a simulated card or device.
+# Reads Cargo's own answer for each crate built on its own, with its default
+# features and without its test dependencies; compiles nothing.
 set -euo pipefail
 
 crates=(satkeep-savings satkeep-satochip satkeep-mobile)
