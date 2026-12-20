@@ -48,8 +48,10 @@ def swift_calls(source):
 
 def library_calls(library):
     # Read straight from the file, where every symbol's name ends in a zero
-    # byte: Apple's nm fails on a static library that Rust made. This can only
-    # find too much, never miss a call the app could link to.
+    # byte. Apple's nm can't be used: Rust's own compiler_builtins is in there
+    # as LLVM bitcode, and Xcode's LLVM is older than Rust's, so nm fails with
+    # "Unknown attribute kind". A library this can't read has no names in it,
+    # so both agreed calls are missing and the check fails.
     # _fn_ is UniFFI's name for anything it offers: functions, methods,
     # constructors. From any crate, not just this one.
     contents = pathlib.Path(library).read_bytes()

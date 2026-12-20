@@ -150,7 +150,13 @@ final class SavingsRulesCheckTests: XCTestCase {
     func testTheReferenceFileHasNoPrivateKey() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "savings-addresses", withExtension: "json"))
         let text = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertFalse(text.contains("prv"))
+        // A whole extended private key: "prv" alone turns up in addresses.
+        let privateKey = "[a-zA-Z]prv[1-9A-HJ-NP-Za-km-z]{100}"
+        XCTAssertNil(text.range(of: privateKey, options: .regularExpression))
         XCTAssertFalse(text.contains("abandon"))
+
+        // The pattern finds one. This isn't a real key.
+        let made = text.replacingOccurrences(of: "]tpub", with: "]tprv")
+        XCTAssertNotNil(made.range(of: privateKey, options: .regularExpression))
     }
 }

@@ -38,17 +38,6 @@ mv swift/build/generated/satkeep_mobileFFI.h swift/build/headers/
 mv swift/build/generated/satkeep_mobileFFI.modulemap swift/build/headers/module.modulemap
 rmdir swift/build/generated
 
-# TEMPORARY: why does nm fail on these?
-rustc -vV; xcodebuild -version; xcrun nm --version || true
-for target in "$phone" "$simulator" "$mac"; do
-  echo "== nm -g, $target"
-  status=0
-  nm -g "$(library "$target")" > /tmp/nm.out 2> /tmp/nm.err || status=$?
-  echo "exit $status; $(wc -l < /tmp/nm.out) lines out, $(wc -l < /tmp/nm.err) lines of errors; calls seen:"
-  grep -o 'uniffi_[a-z_]*_fn_[a-z_]*' /tmp/nm.out | sort -u || true
-  head -c 3000 /tmp/nm.err
-done
-
 ./check-calls.py "$package/Generated/satkeep_mobile.swift" "$(library "$phone")" "$(library "$simulator")" "$(library "$mac")"
 
 xcodebuild -create-xcframework \
