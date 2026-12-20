@@ -48,6 +48,9 @@ xcodebuild -create-xcframework \
 
 cp ../satkeep-savings/reference/savings-addresses.json "$package/Resources/"
 
+# The licences of everything in the library, to travel with it.
+./notices.py swift/build "$phone" "$simulator" "$mac"
+
 # A static library isn't linked until an app uses it, so link the iPhone's
 # here: anything missing shows now, and so does what it adds to the app.
 xcrun --sdk iphoneos swiftc -O -emit-library -target "arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET" \
