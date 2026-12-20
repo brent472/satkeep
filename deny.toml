@@ -51,6 +51,15 @@ ignore = [
     { id = "RUSTSEC-2026-0649", reason = "serde_json < 1.0.157; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
     { id = "RUSTSEC-2026-0650", reason = "serde_json < 1.0.157; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
     { id = "RUSTSEC-2026-0659", reason = "serde_json < 1.0.156; the fix is under 14 days old; move to 1.0.157 on 2026-12-21" },
+    # RUSTSEC-2026-0374, published September 2026: basic-toml's author archived
+    # it, so it gets no more fixes. No vulnerability is known. It comes from
+    # UniFFI 0.33.0's generator (through its template library, askama), which
+    # has no option to leave it out. It runs only when the Swift for
+    # satkeep-mobile is generated, and reads only UniFFI's own template
+    # settings; it isn't in the phone's library or any other Satkeep program
+    # (check-phone-crates.sh fails if the generator gets in). Remove this entry
+    # when UniFFI or askama drops it.
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml, archived with no known vulnerability; build-time only, through UniFFI's generator; remove when UniFFI or askama drops it" },
 ]
 
 [bans]
@@ -96,4 +105,16 @@ exceptions = [
     # licence): Liana's hardware wallet library, for a Ledger as DEVICE
     # (satkeep-ledger). Permissive.
     { crate = "async-hwi", allow = ["BSD-3-Clause"] },
+    # MPL-2.0: Mozilla's UniFFI, which writes the Swift that calls
+    # satkeep-mobile. It asks us to share changes to UniFFI's own files, and we
+    # make none; it doesn't reach Satkeep's code. Only these crates:
+    { crate = "uniffi", allow = ["MPL-2.0"] },
+    { crate = "uniffi_bindgen", allow = ["MPL-2.0"] },
+    { crate = "uniffi_core", allow = ["MPL-2.0"] },
+    { crate = "uniffi_internal_macros", allow = ["MPL-2.0"] },
+    { crate = "uniffi_macros", allow = ["MPL-2.0"] },
+    { crate = "uniffi_meta", allow = ["MPL-2.0"] },
+    { crate = "uniffi_parse_rs", allow = ["MPL-2.0"] },
+    { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
+    { crate = "uniffi_udl", allow = ["MPL-2.0"] },
 ]

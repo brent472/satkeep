@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/satkeep-backup", "crates/satkeep-cli", "crates/satkeep-ledger", "crates/satkeep-restore", "crates/satkeep-satochip", "crates/satkeep-savings", "crates/satkeep-testenv"]
+members = ["crates/satkeep-backup", "crates/satkeep-cli", "crates/satkeep-ledger", "crates/satkeep-mobile", "crates/satkeep-mobile-bindgen", "crates/satkeep-restore", "crates/satkeep-satochip", "crates/satkeep-savings", "crates/satkeep-testenv"]
 
 [workspace.package]
 edition = "2024"
@@ -14,3 +14,12 @@ license = "MIT"
 bdk_wallet = "3.2.0"
 bdk_bitcoind_rpc = "0.22.1"
 thiserror = "2.0.21"
+
+# The library the iPhone app links (crates/satkeep-mobile/build.sh).
+[profile.phone]
+inherits = "release"
+# Wallet code: a wrong sum must stop, not carry on.
+overflow-checks = true
+# Leaves out what no call reaches.
+lto = true
+codegen-units = 1
