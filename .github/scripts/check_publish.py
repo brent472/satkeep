@@ -22,7 +22,7 @@ def git(repo, *args):
 
 
 def check_tag(repo, tag):
-    """The tag is this crate's version, on a commit that was main's newest."""
+    """The tag is this crate's version, on one of main's own commits."""
     with open(f"{repo}/crates/satkeep-mobile/Cargo.toml", "rb") as file:
         version = tomllib.load(file)["package"]["version"]
     if tag != f"satkeep-mobile-v{version}":
@@ -30,10 +30,10 @@ def check_tag(repo, tag):
     head = git(repo, "rev-parse", "HEAD")
     if git(repo, "rev-parse", f"refs/tags/{tag}^{{commit}}") != head:
         return [f"what's checked out isn't {tag}"]
-    # First parents only: each was main's newest commit, as merged. A commit
-    # from inside a pull request's branch was never main, even after merging.
+    # First parents only: the line main itself moved along. A commit inside a
+    # pull request's branch isn't on it, even after the branch was merged.
     if head not in git(repo, "rev-list", "--first-parent", "refs/remotes/origin/main").split():
-        return [f"{head} was never main's newest commit"]
+        return [f"{head} isn't one of main's own commits"]
     return []
 
 

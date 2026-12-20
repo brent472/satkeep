@@ -50,14 +50,14 @@ class Tag(unittest.TestCase):
     def test_a_branch_that_was_never_merged(self):
         git(self.repo, "switch", "-q", "-c", "other")
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "not merged")
-        self.assertIn("never main's newest", self.check("other")[0])
+        self.assertIn("isn't one of main's own", self.check("other")[0])
 
     def test_a_commit_from_inside_a_merged_pull_request(self):
-        self.assertIn("never main's newest", self.check("change")[0])
+        self.assertIn("isn't one of main's own", self.check("change")[0])
 
     def test_a_commit_only_a_local_main_has(self):
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "not on GitHub")
-        self.assertIn("never main's newest", self.check("main")[0])
+        self.assertIn("isn't one of main's own", self.check("main")[0])
 
     def test_another_version(self):
         for tag in ["satkeep-mobile-v1.2.4", "satkeep-mobile-v1.2.3-rc1", "satkeep-mobile-v"]:

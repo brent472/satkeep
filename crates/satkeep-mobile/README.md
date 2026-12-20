@@ -52,8 +52,10 @@ None of them publishes anything.
 [`publish-mobile.yml`](../../.github/workflows/publish-mobile.yml) publishes the `.tar.gz` as a GitHub release, with its SHA-256 and GitHub's signed record of which commit and workflow made it. The app repo pins that SHA-256.
 
 **It's published only on Brent's word, like a merge.** Two things have to happen:
-1. **A tag named `satkeep-mobile-v` and the crate's version is pushed.** Nothing else starts the workflow. It stops unless the tag is that version, and is a commit that was `main`'s newest at some point.
+1. **A tag named `satkeep-mobile-v` and the crate's version is pushed.** Nothing else starts the workflow. It stops unless the tag is that version, on one of `main`'s own commits. A commit inside a pull request's branch doesn't count, even after merging.
 2. **Brent approves the run on GitHub,** after the build and tests pass. The run's page shows the commit and the SHA-256 first.
+
+**What that stops, and what it doesn't.** It stops a release by mistake, and one from the wrong commit. It can't stop someone who has Brent's GitHub login: they could approve a run, make a release by hand, or tag a commit with a changed workflow. Tools signed in as Brent on his PC, Claude included, could too. They're held back by their instructions, not by GitHub. So the reviewer checks every file (below), and the app repo takes a new SHA-256 only by pull request.
 
 **Once, before the first time,** Brent sets up the approval on GitHub: the repo's **Settings**, **Environments**, **New environment**, named `publish-mobile`. Tick **Required reviewers**, add only `brent472`, leave **Prevent self-review** off, and save. Without it the workflow stops before building, because GitHub would otherwise publish without asking.
 
@@ -67,7 +69,7 @@ git push origin satkeep-mobile-v0.1.0
 
 Then open the run under **Actions**. When `build` is green, choose **Review deployments**, tick `publish-mobile`, and **Approve and deploy**. To stop instead, choose **Reject**, and delete the tag.
 
-A version is published once. A change gets a new version.
+A version is published once, and a change gets a new version. That's a rule, not a lock, unless **Immutable releases** is turned on in the repo's settings. The app's pinned SHA-256 catches a replaced file either way.
 
 | Job | What it runs | What it may do |
 | --- | --- | --- |
@@ -79,8 +81,8 @@ A version is published once. A change gets a new version.
 The app repo's pull request gives the version, the commit and the SHA-256. With the file downloaded:
 
 ```bash
-sha256sum satkeep-mobile-0.1.0.tar.gz
-gh attestation verify satkeep-mobile-0.1.0.tar.gz --repo brent472/satkeep \
+sha256sum satkeep-mobile-v0.1.0.tar.gz
+gh attestation verify satkeep-mobile-v0.1.0.tar.gz --repo brent472/satkeep \
   --signer-workflow brent472/satkeep/.github/workflows/publish-mobile.yml \
   --source-ref refs/tags/satkeep-mobile-v0.1.0 --source-digest COMMIT --deny-self-hosted-runners
 git log --first-parent --format=%H origin/main | grep COMMIT

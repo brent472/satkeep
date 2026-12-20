@@ -4,8 +4,7 @@
     pack.py    (run build.sh first; it publishes nothing)
 
 It takes the files git has in swift/, the parts build.sh made and the
-licence, and nothing else that happens to be in the folder. The same files
-always give the same archive, byte for byte.
+licence, and nothing else that happens to be in the folder.
 """
 
 import gzip
@@ -60,7 +59,7 @@ def main():
             archive.addfile(entry, io.BytesIO(data))
             print(f"{len(data):>10}  {name}")
     compressed = gzip.compress(packed.getvalue(), mtime=0)
-    output = package / "build" / f"satkeep-mobile-{version}.tar.gz"
+    output = package / "build" / f"satkeep-mobile-v{version}.tar.gz"
     output.write_bytes(compressed)
     print(f"{output.name}: {len(compressed)} bytes\nSHA-256 {hashlib.sha256(compressed).hexdigest()}")
 
