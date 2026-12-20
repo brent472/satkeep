@@ -5,6 +5,7 @@ A Satochip card as DEVICE, the second key of a Satkeep Savings wallet, over a US
 - **Step 2:** DEVICE's key, and ECDSA signing for plain Savings (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI.
 - **Step 3's last bullet:** the card also signs as DEVICE for **Savings with a beneficiary**, which since brief 3.43 is P2WSH, `wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(N))))` (`docs/savings-segwit-heir.md`). It's the same ECDSA signing, which the test cards' applet (v0.12) can do. The card signs only as DEVICE, in the 2 of 3, never as HEIR. The Taproot version of that shape (unused) needs Schnorr, which these cards don't have, so it's refused before the card is asked anything.
 - **Step 5: done on 19 December 2026.** On signet, the test card approved payments with PHONE and with HELPER, with and without a beneficiary, and with PHONE the move and a check-in. The card alone was refused, and so was a wrong PIN: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
+- **Step 6:** what the card can't do, for the outside review, under [What the card can't do](#what-the-card-cant-do-part-a-step-6).
 - **Step 1 (findings):** what the cards can do, from Satochip's source and from Brent's test card, further down.
 
 ## Step 2: what the crate does
@@ -74,13 +75,46 @@ HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin` and `secp256k1` (libsecp2
 
 - **With a beneficiary, the card is only ever DEVICE.** Its signature counts once in the 2 of 3 and never for the heir path, which needs HEIR's own signature after the heir delay. A card can't be HEIR in this version: `satkeep` would need a way to sign the heir path with a card, which isn't asked for.
 - **Check-ins and moves** are signed like any other payment: the CLI's own checks (`check_checkin`, `check_move`, the fee ceiling) run before the payment is shown, and the card signs as DEVICE.
-- **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. It still needs a second key to move Savings. Written down for the outside review (Part A, step 6).
+- **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. Moving Savings still takes a second key, but that key may be on the same computer or phone: see [What the card can't do](#what-the-card-cant-do-part-a-step-6).
 - **The card's answers aren't authenticated by the channel:** the applet sends no MAC on its answers. So no answer is trusted for what it says. Every key the card gives is checked against its authentikey's signature (as pysatochip does) and against the key the wallet expects, and every signature against DEVICE's key, before anything is kept.
 - **The channel isn't tied to a genuine Satochip yet.** The authentikey is read from the card itself. Checking it against Satochip's certificate (authenticity) is pending on the test card (step 1). For signing it doesn't matter much: a card that isn't DEVICE can't make DEVICE's signatures. But a fake reader or card could learn the PIN.
 - **PIN:** 4 to 16 characters, as the applet requires. Satkeep refuses anything else before sending it, so it can't cost a try. It's typed unseen (`rpassword`), or read from standard input with `--pin-stdin` (for tests), never taken as an argument, never printed or logged, and wiped from memory once sent.
 - **Exclusive access:** the reader is held for `satkeep` alone while it runs, so no other program can send the card commands mid-payment.
 - **Applet 0.12 or newer,** and 2FA off (Satochip's setup leaves it off).
 - **The card's derivation cache:** if the card says it's full (`0x9C01`), the command is sent again with the cache-emptying flag, as pysatochip does.
+
+#### What the card can't do (Part A, step 6)
+
+For the outside review. **The card's signature shows that someone had the card and its PIN. It doesn't show what they meant to approve.**
+
+- **It can't show anything.** With no screen, the owner can't check a payment's address, amount or network fee on the card, or a Savings address before receiving to it or moving to it. They see only what the computer shows.
+- **It can't check what it signs.** It's sent a 32-byte hash, never the payment, and it doesn't know about networks. Every check is Satkeep's, on the computer, so a computer that's been taken over can skip them all.
+- **It can't ask about each payment.** In the applet's source (tag `v0.12`, which is 0.12-0.5), one PIN entry lasts until the card is reset, taken off the reader or selected again, and there's no limit on how many signatures it gives in that time. `satkeep` asks for the PIN on every `sign` and resets the card when it's done. Other software doesn't have to.
+- **It can't take a signature back.** One made in secret can be kept and used later, for as long as its coin hasn't been spent.
+- **It can't hide the PIN from the device it's typed on.** The secure channel protects the PIN on its way to the card, not at the keyboard. A computer that's been taken over can read the PIN, then use the card whenever it's on the reader. A copied PIN is no use without the card.
+
+**What that puts at risk.** This assumes the owner uses the card and types its PIN on a device that's been taken over:
+
+| Taken over | What it can move |
+| --- | --- |
+| A computer with none of the other keys on it | Nothing alone: the card is one key of three. But it can show one payment and have the card sign another. That's caught only if the second key's owner checks the payment on a different device. |
+| A computer that also holds PHONE's or HELPER's key, as in this repository's test runs | All of Savings |
+| The phone, once the card is tapped to it and the PIN is typed on it (`docs/milestone-3.md`, Part C) | All of Savings, from one tap: it can use PHONE's key, and PHONE and the card are 2 of the 3 |
+
+**What limits it:**
+
+- **The helper's rules, only where the helper signs.** They're meant to limit and delay payments approved by PHONE and HELPER. A payment approved by PHONE and the card already has its 2 of 3, so the helper is never asked and can't hold or refuse it. `docs/milestone-3.md` says the helper's rules limit the damage. For a phone that's been taken over and then used with the card, they don't.
+- **The helper doesn't exist yet.** It's proposed as Milestone 4. Until then no limit or hold applies to any Savings payment.
+- **A second key with its own screen does help.** The Ledger shows the payment itself, so a changed address or amount can be seen before it signs (`crates/satkeep-ledger/README.md`).
+- **A fingerprint wouldn't change this.** Card version 2 (brief 3.25) would show who approved, not what.
+
+**What's accepted so far:** `docs/milestone-3.md` says the brief accepts a card with no screen for version 1 (3.25: a tap, and a PIN typed on the phone). Brief 3.25 itself compares the PIN with a fingerprint. It doesn't mention the missing screen, or a phone that's been taken over and has the card tapped to it. Brief 3.27 says a compromised phone exposes at most the Face ID limit a day. That doesn't hold once the card is used with that phone.
+
+**Questions for the outside review:**
+
+1. Is a card with no screen acceptable as DEVICE when the phone it's tapped to holds PHONE? If so, up to what amount, and what should the owner be told?
+2. Should larger Savings call for a second key with its own screen? Making the helper part of payments by PHONE and the card would change the Savings rules, so it isn't proposed here.
+3. Satochip has an optional second-device approval for every signature (its 2FA). Could it stand in for a screen? We haven't looked into it: for now, Satkeep refuses a card that has it on.
 
 ### On the test card (Brent, on his PC)
 
@@ -242,7 +276,7 @@ What Satochip told Brent in reply to gate 0 of the upgrade plan. **These are Sat
 - **Key `0xFF`** means "the key just derived". Every signing command can use it, not only the 16 imported key slots.
 - **The card signs a 32-byte hash it's given.**
   - It never sees or parses a transaction. Satkeep computes the sighash.
-  - It has no screen. Part A, step 6 writes this down for the outside review.
+  - It has no screen. What that means for Savings: [What the card can't do](#what-the-card-cant-do-part-a-step-6).
 
 ##### ECDSA, for plain Savings
 
