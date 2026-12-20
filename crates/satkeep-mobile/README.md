@@ -1,0 +1,65 @@
+# satkeep-mobile
+
+The calls the Satkeep iPhone app makes into `satkeep-savings`, and the Swift package that wraps them (Milestone 3, Part C, step 2).
+
+It has no rules of its own: every rule is `satkeep-savings`'. It's fixed to **signet**, and no call takes a network. **Nothing here has run on a real iPhone yet.**
+
+## The calls
+
+The list is agreed in the app's design note before any code. A new call is added there first, by pull request.
+
+| Call | In | Out |
+| --- | --- | --- |
+| `library_info` | Nothing | The crate's version, and the commit it was built from |
+| `savings_addresses` | The `phone`, `device` and `helper` public keys, as text; `heir` and `heir_delay`, or neither | The Savings descriptor, and its first 20 receive and 20 change addresses. Or a refusal |
+
+- **No call takes or returns a private key or a recovery phrase.** One pasted in a key's place is refused as `KeyNotReadable`.
+- **A refusal is a fixed name,** plus which key it's about. It never repeats what was passed in.
+- **No call stores anything, uses the network or writes a log.** `satkeep-savings` can also sign, build payments and read backups; no call reaches that code.
+
+[`calls.txt`](calls.txt) is the list as Swift sees it: every call, with what goes in and comes out. `check-calls.py` fails the build if the generated Swift differs from it, or if a built library has any call that isn't in it.
+
+## The Swift package
+
+[`swift/`](swift/) has the one call the app's thin bridge will pass on, `checkSavingsRules()`. It gives this build of the library the public keys in [`satkeep-savings`' reference file](../satkeep-savings/README.md#the-reference-file), and passes only if:
+- all 6 descriptors and 240 addresses are exactly the file's;
+- each of the 5 forbidden setups is refused, for its own reason;
+- a copy of the file with one address changed doesn't match.
+
+A missing or unreadable file is an error, never a pass. The package holds a copy of the file, which has public keys only.
+
+## Building it
+
+Needs a Mac with Xcode and Rust. CI does it on every pull request:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+crates/satkeep-mobile/build.sh
+swift test --package-path crates/satkeep-mobile/swift
+```
+
+`build.sh` compiles the library for the iPhone, its simulator and the Mac. Then it generates the Swift, checks the calls, and links the iPhone library to find anything missing and measure its size. What it makes isn't committed. It refuses to run with uncommitted changes, because the library names the commit it came from.
+
+It publishes nothing. That will be its own workflow.
+
+## Assumptions
+
+- **iOS 16.4** is the lowest version, because the app's Expo version (58) needs it. Only 64-bit ARM is built: every iPhone that runs iOS 16.4 has it, and so do the simulators on Apple-silicon Macs.
+- **The heir delay** must be at least `satkeep-savings`' minimum, 26,280 blocks. `SavingsPolicy::new` alone doesn't check that, so this crate also runs `HeirDelayRules::DEFAULT`. Both the minimum and the 61,320 blocks in the reference file are placeholders until the outside review.
+- **Sums that overflow stop the call** (`overflow-checks`) instead of carrying on with a wrong number. Swift gets an error.
+
+## Tests
+
+| File | What it proves |
+| --- | --- |
+| `tests/calls.rs` | The library gives every descriptor and address in the reference file, and refuses its five forbidden setups for the right reasons. A delay of 0 or 1 block is refused, and exactly the minimum is accepted. The wrong kind of key is refused in all four places, naming the place. A phrase, a `tprv`, an `xprv` and a WIF are refused in all four, and no part of them is in the refusal |
+| `swift/Tests` | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
+
+## Dependencies
+
+| Crate | Why | Licence |
+| --- | --- | --- |
+| `uniffi` 0.33.0 (+ `uniffi_core`, `uniffi_macros` and others) | Mozilla's tool for calling Rust from Swift. Writing that layer by hand would mean our own unsafe code on both sides. The library includes only its small runtime | MPL-2.0 |
+| `uniffi`'s generator, in [`satkeep-mobile-bindgen`](../satkeep-mobile-bindgen/) | Writes the Swift when the library is built. It's in a crate of its own so it stays out of the phone's library | MPL-2.0 |
+
+Both are pinned to exactly the same version, because the two sides must match. MPL-2.0 asks us to share any change to UniFFI's own files. We make none.
