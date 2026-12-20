@@ -52,17 +52,9 @@ jobs:
       # Also fails if the library offers anything but the agreed calls.
       - name: Build the library and put the package together
         run: crates/satkeep-mobile/build.sh
-      - name: Test the package on the Mac (the 240 addresses and the refusals)
-        run: swift test --package-path crates/satkeep-mobile/swift
-      - name: Test it again on an iPhone simulator
-        working-directory: crates/satkeep-mobile/swift
-        run: |
-          set -euo pipefail
-          phone=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          print(next(d["udid"] for os in sorted(devices, reverse=True) if "iOS" in os for d in devices[os] if d["name"].startswith("iPhone")))')
-          xcodebuild test -scheme SatkeepMobile -destination "id=$phone" -quiet
+      # Fails unless all the tests ran and passed in both places.
+      - name: Test the package on the Mac and on an iPhone simulator (the 240 addresses and the refusals)
+        run: crates/satkeep-mobile/test-swift.sh
       - name: Compile the package for a real iPhone
         working-directory: crates/satkeep-mobile/swift
         run: xcodebuild build -scheme SatkeepMobile -destination generic/platform=iOS -quiet

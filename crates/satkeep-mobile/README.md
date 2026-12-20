@@ -35,12 +35,14 @@ Needs a Mac with Xcode and Rust. CI does it on every pull request:
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
 crates/satkeep-mobile/build.sh
-swift test --package-path crates/satkeep-mobile/swift
+crates/satkeep-mobile/test-swift.sh
 ```
 
 `build.sh` compiles the library for the iPhone, its simulator and the Mac. Then it generates the Swift, checks the calls, and links the iPhone library to find anything missing and measure its size. What it makes isn't committed. It refuses to run with uncommitted changes, because the library names the commit it came from.
 
-It publishes nothing. That will be its own workflow.
+`test-swift.sh` tests the package on the Mac, then on an iPhone simulator. It shows how many tests ran and fails unless all of them ran and passed in both places, so a run with no tests can't pass.
+
+Neither script publishes anything. That will be its own workflow.
 
 ## Assumptions
 
