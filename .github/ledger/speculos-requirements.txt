@@ -1,13 +1,13 @@
-# Speculos 0.27.0 and everything it needs, for the Ledger job
+# Speculos 0.27.8 and everything it needs, for the Ledger job
 # (.github/workflows/ledger.yml): Linux x86-64, CPython 3.12 (Ubuntu 24.04),
 # wheels only. Each version is pinned to the one file pip checks against
 # its SHA256 (pip install --require-hashes). Resolved on 2026-10-25 with
 # pip's --uploaded-prior-to 2026-10-11, so nothing here was published in
-# the 14 days before. On 2026-10-29, for Dependabot's Pillow alerts,
-# Speculos went to 0.27.0 (the first to accept Pillow 11 or later; it
-# allows <13) and Pillow to 12.3.0, the newest it allows, both published
-# before 2026-10-15; every other pin is unchanged and still meets
-# Speculos 0.27.0's requirements.
+# the 14 days before. On 2026-12-20, for Dependabot's alerts, three pins
+# changed, each published at least 14 days before that: certifi to
+# 2026.11.20, Pillow to 13.0.0, and Speculos to 0.27.8, because it accepts
+# Pillow 13 only from 0.27.6. Every other pin is unchanged and still meets
+# Speculos 0.27.8's requirements.
 aniso8601==10.0.1 \
     --hash=sha256:eb19717fd4e0db6de1aab06f12450ab92144246b257423fe020af5748c0cb89e
 annotated-types==0.8.0 \
@@ -16,8 +16,8 @@ attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
 blinker==1.9.0 \
     --hash=sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc
-certifi==2026.7.22 \
-    --hash=sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
 cffi==2.1.1 \
     --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
 charset-normalizer==3.5.2 \
@@ -48,8 +48,8 @@ MarkupSafe==3.0.4 \
     --hash=sha256:8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581
 mnemonic==0.21 \
     --hash=sha256:72dc9de16ec5ef47287237b9b6943da11647a03fe7cf1f139fc3d7c4a7439288
-pillow==12.3.0 \
-    --hash=sha256:78cb2c6865a35ab8ff8b75fd122f6033b92a62c82801110e48ddd6c936a45d91
+pillow==13.0.0 \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca
 pycparser==3.11 \
     --hash=sha256:51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80
 pydantic==2.14.0 \
@@ -80,8 +80,8 @@ requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
 six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
-speculos==0.27.0 \
-    --hash=sha256:748bf40ae0bbd8834cdc8ab1717d6be3ddccea539b73a60bbc7ccbc9278fc982
+speculos==0.27.8 \
+    --hash=sha256:4ab7455fbafcd11e98043005be7dcc6347c0e4dc872f3410b213b366408f1e6b
 tomli==2.5.0 \
     --hash=sha256:6cf74416bdc94ae458b14e37286c1073081850ac8459a00d0c5efef5d44294c6
 typing-inspection==0.4.4 \
