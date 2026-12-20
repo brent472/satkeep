@@ -360,11 +360,31 @@ $env:BITCOIND_EXE="C:\Program Files\Bitcoin\daemon\bitcoind.exe"; cargo test -- 
 | `tests/checkin.rs` | A check-in restarts the heir delay for the new coin, to the block. A check-in that leaves out a confirmed coin (one that confirmed later, or one hand-picked) is refused, as is one that pays out or uses the heir path. A fee above the ceiling is refused: a 5,000 sat/vB typo when building, a signed check-in whose output was edited down when checking, and 1,000 sat/vB on a 0.01 BTC wallet by the 5% rule; a raised ceiling lets it through. An unconfirmed incoming coin neither blocks a check-in nor joins it, and one that tries to spend it is refused. HEIR or DEVICE alone can't approve a check-in even with the heir path open. Savings with no beneficiary has no check-in. |
 | `tests/default_delays.rs` | The real 61,320-block heir delay opens at exactly that many confirmations (ignored by default) |
 | `tests/export.rs` | Bitcoin Core derives the same addresses from the export, in both shapes |
+| `tests/reference.rs` | The [reference file](#the-reference-file) is exactly what this crate gives, and Bitcoin Core derives all 240 of its addresses. With one address swapped, the check with Core fails. The file holds no private key or phrase. Each forbidden setup in it is refused for the reason it gives |
 | `tests/harness.rs` | The harness's hand-built spends are valid when they have enough signatures, so a rejection elsewhere is the policy's doing |
 
 The tests of Savings with a beneficiary in `allowed_paths`, `forbidden_paths`, `migrate` and `checkin` run twice, as `p2wsh` and `taproot` (the `in_both_shapes!` macro in `tests/common`), so the unused Taproot version stays tested.
 
 Keys are generated in memory for each test and never printed, logged or written to disk. While mining, the harness moves each throwaway node's clock forward 10 minutes per block (`setmocktime`). Without that, a node refuses blocks mined thousands per second once their timestamps run 2 hours ahead.
+
+### The reference file
+
+[`reference/savings-addresses.json`](reference/savings-addresses.json) lists what Savings gives for known public keys, so code outside this repo's Rust tests can be checked against it. The iPhone app will be, on the phone (Milestone 3, Part C, step 2).
+
+- **Wallets:** three sets of keys in both shapes, each with its descriptor and its first 20 receive and 20 change addresses: 240 in all. On signet, with the placeholder heir delay (61,320 blocks).
+- **Refused:** five setups that must be refused, and why: a mainnet key, the same key twice, an heir with no delay, a delay with no heir, and an heir delay one block below the minimum.
+- **The keys** come from BIP39's published test phrases, so anyone can spend what's sent to these addresses. Never send anything to them. The phrases are in the test, not in the file.
+- **What it doesn't prove:** that the rules are right. If the rules were wrong, the file would be too, and Core would still agree with its descriptors. The spending tests above check the rules; the file only shows that other code follows the same ones.
+
+CI fails if the file and the crate differ. When the rules change on purpose, write it again and review every changed line:
+
+```bash
+SATKEEP_WRITE_REFERENCE=1 cargo test -p satkeep-savings --test reference the_reference_file_is_exactly
+```
+
+```powershell
+$env:SATKEEP_WRITE_REFERENCE="1"; cargo test -p satkeep-savings --test reference the_reference_file_is_exactly; Remove-Item Env:SATKEEP_WRITE_REFERENCE
+```
 
 The [`satkeep` command-line tool](../satkeep-cli/README.md) wraps all of this. The [signet demo](../../docs/signet-demo.md) uses it to spend every allowed path on signet.
 

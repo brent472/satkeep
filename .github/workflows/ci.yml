@@ -29,6 +29,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Before the desktop libraries are installed: what the iPhone app will
+      # use must build without them.
+      - name: The phone's crates have no desktop or simulated parts
+        run: .github/scripts/check-phone-crates.sh
+      - run: cargo clippy -p satkeep-savings -p satkeep-satochip --lib --locked -- -D warnings
       # hidapi (USB, for a Ledger as DEVICE) builds against libudev, and
       # pcsc (a Satochip card on a card reader) links against pcsclite.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libudev-dev libpcsclite-dev
@@ -68,7 +73,9 @@ jobs:
       - name: Download Bitcoin Core and verify it against its signed checksums
         run: .github/scripts/fetch-bitcoin-core.sh
       # Every test except the full-length 61,320-block one, which is
-      # #[ignore]d and stays a local, before-release run.
+      # #[ignore]d and stays a local, before-release run. This includes
+      # satkeep-savings' tests/reference.rs: the reference file must be
+      # exactly what the crate gives, and Bitcoin Core must agree with it.
       - run: cargo test --workspace --locked
 
   fuzz:

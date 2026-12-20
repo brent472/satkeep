@@ -7,10 +7,12 @@
 //! version of Savings with a beneficiary (unused) needs Schnorr, which these
 //! cards don't have, so it's refused. See this crate's README.
 //!
-//! Over PC/SC (a USB card reader), in three steps:
+//! In three steps:
 //!
-//! 1. [`Card::connect`] finds the card on a reader and reads its status. It
-//!    refuses a card that isn't a Satochip, isn't set up or has no seed.
+//! 1. `Card::connect` (feature `card-reader`, over PC/SC) finds the card on a
+//!    USB card reader and reads its status. Over anything else, such as a
+//!    phone's NFC, [`Card::open`] does the same through a [`Transport`]. Both
+//!    refuse a card that isn't a Satochip, isn't set up or has no seed.
 //! 2. [`Card::unlock`] opens Satochip's secure channel and sends the PIN
 //!    through it. A wrong PIN unlocks nothing and costs one of the card's
 //!    tries.
@@ -36,6 +38,7 @@
 //! heir delay, which DEVICE's signature can't stand in for.
 
 mod channel;
+#[cfg(feature = "card-reader")]
 mod reader;
 mod response;
 #[cfg(feature = "simulated-card")]
@@ -58,6 +61,7 @@ use satkeep_savings::{Role, SavingsPolicy};
 use zeroize::Zeroizing;
 
 use channel::{CLA, Channel, Opening};
+#[cfg(feature = "card-reader")]
 pub use reader::PcscReader;
 use response::Endorsement;
 
@@ -161,8 +165,9 @@ fn tries_left_text(tries_left: Option<u8>) -> String {
     }
 }
 
-/// One command's link to a card. [`PcscReader`] talks to a card on a
-/// reader; the simulated card (feature `simulated-card`) is one in memory.
+/// One command's link to a card. `PcscReader` (feature `card-reader`) talks
+/// to a card on a reader; the simulated card (feature `simulated-card`) is one
+/// in memory.
 pub trait Transport {
     /// Sends one command and returns the card's answer and status word.
     fn transmit(&mut self, apdu: &[u8]) -> Result<(Vec<u8>, u16), Error>;
@@ -211,6 +216,7 @@ pub struct Card<T: Transport> {
     authentikey: Option<PublicKey>,
 }
 
+#[cfg(feature = "card-reader")]
 impl Card<PcscReader> {
     /// The first Satochip on any reader, held for this program alone until
     /// dropped.
