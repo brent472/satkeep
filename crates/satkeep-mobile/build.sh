@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Builds satkeep-mobile for the iPhone and puts the Swift package in swift/
+# together. Needs a Mac with Xcode and Rust; CI runs it on every pull request.
+# It publishes nothing.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+# The iPhone, its simulator, and the Mac, for `swift test`.
+phone=aarch64-apple-ios
+simulator=aarch64-apple-ios-sim
+mac=aarch64-apple-darwin
+# The lowest versions the package supports; the same as in swift/Package.swift.
+export IPHONEOS_DEPLOYMENT_TARGET=16.4 MACOSX_DEPLOYMENT_TARGET=13.0
+
+# The library says which commit it came from, so that has to be true.
+if [ -n "$(git status --porcelain)" ]; then
+  echo "commit your changes first: the library names the commit it was built from" >&2
+  exit 1
+fi
+SATKEEP_COMMIT=$(git rev-parse HEAD)
+export SATKEEP_COMMIT
+
+target_dir=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+library() { echo "$target_dir/$1/phone/libsatkeep_mobile.a"; }
+
+for target in "$phone" "$simulator" "$mac"; do
+  cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked
+done
+
+package=swift/Sources/SatkeepMobile
+rm -rf swift/build "$package/Generated" "$package/Resources"
+mkdir -p swift/build/headers "$package/Generated" "$package/Resources"
+
+# From the built library itself, so the Swift matches what's in it.
+cargo run -p satkeep-mobile-bindgen --locked -- generate --no-format --language swift --out-dir swift/build/generated "$(library "$mac")"
+mv swift/build/generated/satkeep_mobile.swift "$package/Generated/"
+mv swift/build/generated/satkeep_mobileFFI.h swift/build/headers/
+mv swift/build/generated/satkeep_mobileFFI.modulemap swift/build/headers/module.modulemap
+rmdir swift/build/generated
+
+./check-calls.py "$package/Generated/satkeep_mobile.swift" "$(library "$phone")" "$(library "$simulator")" "$(library "$mac")"
+
+xcodebuild -create-xcframework \
+  -library "$(library "$phone")" -headers swift/build/headers \
+  -library "$(library "$simulator")" -headers swift/build/headers \
+  -library "$(library "$mac")" -headers swift/build/headers \
+  -output swift/build/SatkeepMobileFFI.xcframework
+
+cp ../satkeep-savings/reference/savings-addresses.json "$package/Resources/"
+
+# A static library isn't linked until an app uses it, so link the iPhone's
+# here: anything missing shows now, and so does what it adds to the app.
+xcrun --sdk iphoneos swiftc -O -emit-library -target "arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET" \
+  -module-name SatkeepMobile -I swift/build/headers -Xlinker -dead_strip \
+  "$package/Generated/satkeep_mobile.swift" "$(library "$phone")" -o swift/build/linked.dylib
+xcrun strip -x swift/build/linked.dylib
+echo "Linked for the iPhone, from $SATKEEP_COMMIT:"
+echo "  adds $(stat -f %z swift/build/linked.dylib) bytes to the app; the library file is $(stat -f %z "$(library "$phone")")"
+rm swift/build/linked.dylib

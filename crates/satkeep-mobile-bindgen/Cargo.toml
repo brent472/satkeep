@@ -1,0 +1,14 @@
+[package]
+name = "satkeep-mobile-bindgen"
+version = "0.1.0"
+description = "Writes the Swift side of satkeep-mobile; runs at build time only"
+edition.workspace = true
+# askama, the generator's template library, needs 1.88. The phone's library
+# doesn't include it and stays at the workspace's version.
+rust-version = "1.88"
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# The same version as satkeep-mobile's: the two must match.
+uniffi = { version = "=0.33.0", features = ["cli"] }

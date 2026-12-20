@@ -1,0 +1,8 @@
+func libraryInfo() -> LibraryInfo
+func savingsAddresses(phone: String, device: String, helper: String, heir: String?, heirDelay: UInt16?) throws -> SavingsAddresses
+struct LibraryInfo { version: String, commit: String }
+struct SavingsAddresses { descriptor: String, receive: [String], change: [String] }
+enum Refusal { KeyNotReadable(key: SavingsKey), KeyShape(key: SavingsKey), MainnetKey(key: SavingsKey), SameKey(first: SavingsKey, second: SavingsKey), HeirAndDelayMismatch, HeirDelayZero, HeirDelayTooShort, Other }
+enum SavingsKey { phone, device, helper, heir }
+symbol uniffi_satkeep_mobile_fn_func_library_info
+symbol uniffi_satkeep_mobile_fn_func_savings_addresses

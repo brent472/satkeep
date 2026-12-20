@@ -1,0 +1,6 @@
+# Made by ../build.sh.
+/build/
+/Sources/SatkeepMobile/Generated/
+/Sources/SatkeepMobile/Resources/
+/.build/
+/.swiftpm/

@@ -1,0 +1,22 @@
+[package]
+name = "satkeep-mobile"
+version = "0.1.0"
+description = "The calls the Satkeep iPhone app makes into satkeep-savings"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+# staticlib: what the iPhone app links. lib: this crate's own tests.
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+satkeep-savings = { path = "../satkeep-savings" }
+thiserror.workspace = true
+# Writes the C functions Swift calls. Without its default features, which are
+# for the code generator (satkeep-mobile-bindgen).
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
+
+[dev-dependencies]
+serde_json = "1.0"

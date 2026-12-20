@@ -42,6 +42,23 @@ jobs:
       - run: cargo clippy --manifest-path fuzz/Cargo.toml --bins --locked -- -D warnings
       - run: cargo test --workspace --lib --locked
 
+  phone:
+    name: iPhone library and Swift package (Mac)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+      # Also fails if the library offers anything but the agreed calls.
+      - name: Build the library and put the package together
+        run: crates/satkeep-mobile/build.sh
+      # Fails unless all the tests ran and passed in both places.
+      - name: Test the package on the Mac and on an iPhone simulator (the 240 addresses and the refusals)
+        run: crates/satkeep-mobile/test-swift.sh
+      - name: Compile the package for a real iPhone
+        working-directory: crates/satkeep-mobile/swift
+        run: xcodebuild build -scheme SatkeepMobile -destination generic/platform=iOS -quiet
+
   deny:
     name: cargo deny check
     runs-on: ubuntu-24.04
