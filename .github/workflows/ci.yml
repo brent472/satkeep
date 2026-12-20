@@ -29,6 +29,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The checks before publishing the iPhone library refuse what they should
+        run: python3 .github/scripts/test_check_publish.py
       # Before the desktop libraries are installed: what the iPhone app will
       # use must build without them.
       - name: The phone's crates have no desktop or simulated parts
@@ -52,11 +54,17 @@ jobs:
       # Also fails if the library offers anything but the agreed calls.
       - name: Build the library and put the package together
         run: crates/satkeep-mobile/build.sh
+      # The same file publish-mobile.yml would publish. From here on only the
+      # unpacked copy is used, so a file missing from it fails.
+      - name: Pack it, and unpack a copy to test
+        run: |
+          crates/satkeep-mobile/pack.py
+          tar xzf crates/satkeep-mobile/swift/build/satkeep-mobile-*.tar.gz -C "$RUNNER_TEMP"
       # Fails unless all the tests ran and passed in both places.
       - name: Test the package on the Mac and on an iPhone simulator (the 240 addresses and the refusals)
-        run: crates/satkeep-mobile/test-swift.sh
+        run: crates/satkeep-mobile/test-swift.sh "$RUNNER_TEMP/SatkeepMobile"
       - name: Compile the package for a real iPhone
-        working-directory: crates/satkeep-mobile/swift
+        working-directory: ${{ runner.temp }}/SatkeepMobile
         run: xcodebuild build -scheme SatkeepMobile -destination generic/platform=iOS -quiet
 
   deny:

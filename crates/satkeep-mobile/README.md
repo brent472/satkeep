@@ -35,14 +35,60 @@ Needs a Mac with Xcode and Rust. CI does it on every pull request:
 ```bash
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
 crates/satkeep-mobile/build.sh
+crates/satkeep-mobile/pack.py
 crates/satkeep-mobile/test-swift.sh
 ```
 
 `build.sh` compiles the library for the iPhone, its simulator and the Mac. Then it generates the Swift, checks the calls, and links the iPhone library to find anything missing and measure its size. What it makes isn't committed. It refuses to run with uncommitted changes, because the library names the commit it came from.
 
+`pack.py` puts the package in one `.tar.gz`: the files git has, the parts `build.sh` made and the licence, and nothing else. CI unpacks a copy and tests that, so what's tested is what would be published.
+
 `test-swift.sh` tests the package on the Mac, then on an iPhone simulator. It shows how many tests ran and fails unless all of them ran and passed in both places, so a run with no tests can't pass.
 
-Neither script publishes anything. That will be its own workflow.
+None of them publishes anything.
+
+## Publishing it
+
+[`publish-mobile.yml`](../../.github/workflows/publish-mobile.yml) publishes the `.tar.gz` as a GitHub release, with its SHA-256 and GitHub's signed record of which commit and workflow made it. The app repo pins that SHA-256.
+
+**It's published only on Brent's word, like a merge.** Two things have to happen:
+1. **A tag named `satkeep-mobile-v` and the crate's version is pushed.** Nothing else starts the workflow. It stops unless the tag is that version, on one of `main`'s own commits. A commit inside a pull request's branch doesn't count, even after merging.
+2. **Brent approves the run on GitHub,** after the build and tests pass. The run's page shows the commit and the SHA-256 first.
+
+**What that stops, and what it doesn't.** It stops a release by mistake, and one from the wrong commit. It can't stop someone who has Brent's GitHub login: they could approve a run, make a release by hand, or tag a commit with a changed workflow. Tools signed in as Brent on his PC, Claude included, could too. They're held back by their instructions, not by GitHub. So the reviewer checks every file (below), and the app repo takes a new SHA-256 only by pull request.
+
+**Once, before the first time,** Brent sets up the approval on GitHub: the repo's **Settings**, **Environments**, **New environment**, named `publish-mobile`. Tick **Required reviewers**, add only `brent472`, leave **Prevent self-review** off, and save. Without it the workflow stops before building, because GitHub would otherwise publish without asking.
+
+**Each time,** once the version in this crate's `Cargo.toml` is new and merged:
+
+```bash
+git fetch origin
+git tag satkeep-mobile-v0.1.0 origin/main
+git push origin satkeep-mobile-v0.1.0
+```
+
+Then open the run under **Actions**. When `build` is green, choose **Review deployments**, tick `publish-mobile`, and **Approve and deploy**. To stop instead, choose **Reject**, and delete the tag.
+
+A version is published once, and a change gets a new version. That's a rule, not a lock, unless **Immutable releases** is turned on in the repo's settings. The app's pinned SHA-256 catches a replaced file either way.
+
+| Job | What it runs | What it may do |
+| --- | --- | --- |
+| `build` | Our code, and the crates' build scripts | `contents: read` |
+| `publish`, after the approval | GitHub's own actions and command-line tool. Nothing from this repo | `contents: write` to make the release; `id-token: write` and `attestations: write` for the signed record |
+
+### Checking a published file
+
+The app repo's pull request gives the version, the commit and the SHA-256. With the file downloaded:
+
+```bash
+sha256sum satkeep-mobile-v0.1.0.tar.gz
+gh attestation verify satkeep-mobile-v0.1.0.tar.gz --repo brent472/satkeep \
+  --signer-workflow brent472/satkeep/.github/workflows/publish-mobile.yml \
+  --source-ref refs/tags/satkeep-mobile-v0.1.0 --source-digest COMMIT --deny-self-hosted-runners
+git log --first-parent --format=%H origin/main | grep COMMIT
+```
+
+**Don't skip the last line.** The signed record proves which commit and workflow made the file, not that the commit was on `main`. Someone who could push to this repo could tag another commit, with a changed workflow in it.
 
 ## Assumptions
 
@@ -55,6 +101,7 @@ Neither script publishes anything. That will be its own workflow.
 | File | What it proves |
 | --- | --- |
 | `tests/calls.rs` | The library gives every descriptor and address in the reference file, and refuses its five forbidden setups for the right reasons. A delay of 0 or 1 block is refused, and exactly the minimum is accepted. The wrong kind of key is refused in all four places, naming the place. A phrase, a `tprv`, an `xprv` and a WIF are refused in all four, and no part of them is in the refusal |
+| `.github/scripts/test_check_publish.py` | Publishing is refused for a tag that's another version, on a branch, or on a commit from inside a pull request, and when the approval is missing or isn't Brent's alone |
 | `swift/Tests` | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
 
 ## Dependencies
