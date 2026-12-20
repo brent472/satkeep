@@ -41,7 +41,7 @@ crates/satkeep-mobile/test-swift.sh
 
 `build.sh` compiles the library for the iPhone, its simulator and the Mac. Then it generates the Swift, checks the calls, and links the iPhone library to find anything missing and measure its size. What it makes isn't committed. It refuses to run with uncommitted changes, because the library names the commit it came from.
 
-`pack.py` puts the package in one `.tar.gz`: the files git has, the parts `build.sh` made and the licence, and nothing else. CI unpacks a copy and tests that, so what's tested is what would be published.
+`pack.py` puts the package in one `.tar.gz`: the files git has, the parts `build.sh` made, our licence and everyone else's, and nothing else. CI unpacks a copy and tests that, so what's tested is what would be published.
 
 `test-swift.sh` tests the package on the Mac, then on an iPhone simulator. It shows how many tests ran and fails unless all of them ran and passed in both places, so a run with no tests can't pass.
 
@@ -112,3 +112,15 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 | `uniffi`'s generator, in [`satkeep-mobile-bindgen`](../satkeep-mobile-bindgen/) | Writes the Swift when the library is built. It's in a crate of its own so it stays out of the phone's library | MPL-2.0 |
 
 Both are pinned to exactly the same version, because the two sides must match. MPL-2.0 asks us to share any change to UniFFI's own files. We make none.
+
+### Licence notices
+
+The library contains other people's code, and most of their licences ask for the notice to go with every copy. So `build.sh` runs `notices.py`, and the published file has:
+- **`THIRD-PARTY-NOTICES.txt`:** every outside crate compiled into the library, with its version, licence, source and the licence files it came with. That includes the C code inside `secp256k1-sys`.
+- **`RUST-LIBRARY-NOTICES.html`:** Rust's own notice for its standard library, from the toolchain that built this one.
+
+**A crate with no licence file stops the build,** unless it's CC0, which asks for no notice. Six came without one, and their texts are in [`licences/`](licences/), tied to the exact version. BDK's and UniFFI's are from the commit each crate was made from. `hex_lit` names its licence (MITNFA) but has no text of it anywhere, so that one is SPDX's standard text.
+
+**Left out:** crates that only run during the build, such as code generators. They aren't in the library.
+
+The app will need to show these notices too, once it contains the library.

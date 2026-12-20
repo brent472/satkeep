@@ -3,8 +3,8 @@
 
     pack.py    (run build.sh first; it publishes nothing)
 
-It takes the files git has in swift/, the parts build.sh made and the
-licence, and nothing else that happens to be in the folder.
+It takes the files git has in swift/, the parts build.sh made, our licence
+and everyone else's, and nothing else that happens to be in the folder.
 """
 
 import gzip
@@ -38,6 +38,8 @@ def contents():
     names = [name for name in tracked.stdout.split("\0") if name and name != ".gitignore"]
     files = {name: package / name for name in names + MADE}
     files["LICENSE"] = crate.parents[1] / "LICENSE"
+    for name in ["THIRD-PARTY-NOTICES.txt", "RUST-LIBRARY-NOTICES.html"]:
+        files[name] = package / "build" / name
     # Anything in the library that isn't listed: say so, don't leave it out.
     found = {path.relative_to(package).as_posix() for path in (package / LIBRARY).rglob("*") if not path.is_dir()}
     extra = sorted(found - set(files))
