@@ -3,7 +3,8 @@
 A Satochip card as DEVICE, the second key of a Satkeep Savings wallet, over a USB card reader (PC/SC). Test cards and test networks only.
 
 - **Step 2:** DEVICE's key, and ECDSA signing for plain Savings (`wsh(sortedmulti(2,…))`). `satkeep card-key` and `satkeep sign --card` in the CLI.
-- **Step 3's last bullet (this PR):** the card also signs as DEVICE for **Savings with a beneficiary**, which since brief 3.43 is P2WSH, `wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(N))))` (`docs/savings-segwit-heir.md`). It's the same ECDSA signing, which the test cards' applet (v0.12) can do. The card signs only as DEVICE, in the 2 of 3, never as HEIR. The Taproot version of that shape (unused) needs Schnorr, which these cards don't have, so it's refused before the card is asked anything. Not yet on a real card: Brent's run with the test card is Part A, step 5.
+- **Step 3's last bullet:** the card also signs as DEVICE for **Savings with a beneficiary**, which since brief 3.43 is P2WSH, `wsh(or_d(multi(2, PHONE, DEVICE, HELPER), and_v(v:pkh(HEIR), older(N))))` (`docs/savings-segwit-heir.md`). It's the same ECDSA signing, which the test cards' applet (v0.12) can do. The card signs only as DEVICE, in the 2 of 3, never as HEIR. The Taproot version of that shape (unused) needs Schnorr, which these cards don't have, so it's refused before the card is asked anything.
+- **Step 5: done on 19 December 2026.** On signet, the test card approved payments with PHONE and with HELPER, with and without a beneficiary, and with PHONE the move and a check-in. The card alone was refused, and so was a wrong PIN: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
 - **Step 1 (findings):** what the cards can do, from Satochip's source and from Brent's test card, further down.
 
 ## Step 2: what the crate does
@@ -73,7 +74,7 @@ HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin` and `secp256k1` (libsecp2
 
 - **With a beneficiary, the card is only ever DEVICE.** Its signature counts once in the 2 of 3 and never for the heir path, which needs HEIR's own signature after the heir delay. A card can't be HEIR in this version: `satkeep` would need a way to sign the heir path with a card, which isn't asked for.
 - **Check-ins and moves** are signed like any other payment: the CLI's own checks (`check_checkin`, `check_move`, the fee ceiling) run before the payment is shown, and the card signs as DEVICE.
-- **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. It still needs a second key to move Savings. Written down for the outside review (Part A, step 5).
+- **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. It still needs a second key to move Savings. Written down for the outside review (Part A, step 6).
 - **The card's answers aren't authenticated by the channel:** the applet sends no MAC on its answers. So no answer is trusted for what it says. Every key the card gives is checked against its authentikey's signature (as pysatochip does) and against the key the wallet expects, and every signature against DEVICE's key, before anything is kept.
 - **The channel isn't tied to a genuine Satochip yet.** The authentikey is read from the card itself. Checking it against Satochip's certificate (authenticity) is pending on the test card (step 1). For signing it doesn't matter much: a card that isn't DEVICE can't make DEVICE's signatures. But a fake reader or card could learn the PIN.
 - **PIN:** 4 to 16 characters, as the applet requires. Satkeep refuses anything else before sending it, so it can't cost a try. It's typed unseen (`rpassword`), or read from standard input with `--pin-stdin` (for tests), never taken as an argument, never printed or logged, and wiped from memory once sent.
@@ -148,7 +149,7 @@ So on the real card, as in the simulated tests:
 - it can't approve a payment alone;
 - a wrong PIN signs nothing.
 
-The PIN was typed only at `satkeep`'s prompt, and nothing above is secret. Signet with the card is Part A, step 5: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
+The PIN was typed only at `satkeep`'s prompt, and nothing above is secret. Signet with the card is Part A, step 5, done on 19 December 2026: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
 
 ## Step 1: findings
 
@@ -241,7 +242,7 @@ What Satochip told Brent in reply to gate 0 of the upgrade plan. **These are Sat
 - **Key `0xFF`** means "the key just derived". Every signing command can use it, not only the 16 imported key slots.
 - **The card signs a 32-byte hash it's given.**
   - It never sees or parses a transaction. Satkeep computes the sighash.
-  - It has no screen. Part A, step 5 writes this down for the outside review.
+  - It has no screen. Part A, step 6 writes this down for the outside review.
 
 ##### ECDSA, for plain Savings
 

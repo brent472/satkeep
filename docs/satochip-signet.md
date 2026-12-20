@@ -20,7 +20,56 @@ It takes about two hours, mostly waiting for eight confirmations.
 
 ## Results
 
-Not run yet.
+**Passed on 19 December 2026,** in the afternoon. Every step worked, with the test card `2f2817b2` (applet v0.12-0.5) on the USB reader, `satkeep` from main at `8aed795`, and a pruned Bitcoin Core 31.1 signet node on Windows.
+
+| Step | What | Approved by | Block | Network fee | Transaction |
+| --- | --- | --- | --- | --- | --- |
+| 4 | Funding, from a public faucet: output 701, 253,047 sats | the faucet | 335,934 | — | [`b71bff56…d1e84`](https://mempool.space/signet/tx/b71bff563554b9ee99ae720a58f02bcb40ee77dc60e25f4589693e29e30d1e84) |
+| 5 | The card alone: refused by `broadcast`; nothing sent | card | — | — | — |
+| 5 | Savings with no beneficiary pays 1,000 sats to the faucet | card + PHONE | 335,936 | 402 sats (201 vB) | [`dbd356a4…8921a`](https://mempool.space/signet/tx/dbd356a4c60da8b80c89f6045057b592c1af9a3275a8d797483be517daa8921a) |
+| 6 | One wrong PIN: refused; nothing signed | — | — | — | — |
+| 6 | Savings with no beneficiary pays 1,000 sats to the faucet | card + HELPER | 335,937 | 402 sats (201 vB) | [`80c7e147…93f0a`](https://mempool.space/signet/tx/80c7e147ffd79297259e080895cb120b2fd1dc4fd8d1aa30ce1d92e2aa393f0a) |
+| 8 | The move to the wallet with HEIR: everything, 249,927 sats, in one payment | card + PHONE | 335,939 | 316 sats (158 vB) | [`4195e29f…038a0`](https://mempool.space/signet/tx/4195e29fdae91713daf9ff736b47b9681b690fb8d46f4f9eb5bfd5d7e35038a0) |
+| 9 | The wallet with HEIR pays 1,000 sats to the faucet | card + PHONE | 335,941 | 417 sats (209 vB) | [`38ba2ae4…8bb4d`](https://mempool.space/signet/tx/38ba2ae47997884426fb69b9639f98b7d304d7db18041241d5ee884ad1a8bb4d) |
+| 10 | The wallet with HEIR pays 1,000 sats to the faucet | card + HELPER | 335,944 | 417 sats (209 vB) | [`64ed6db5…90387`](https://mempool.space/signet/tx/64ed6db51691333afe9898010673bd8d84b20c504d9f0d4d9e403ec2ed590387) |
+| 11 | The check-in: everything, 246,762 sats, to a new address in the same wallet | card + PHONE | 335,946 | 331 sats (166 vB) | [`d03055c9…27715`](https://mempool.space/signet/tx/d03055c9fe948fa2bad982b556748a2e75f0926dd94b21e884030e74b7d27715) |
+| 12 | The rest, 246,431 sats, back to the faucet | card + PHONE | 335,949 | 331 sats (166 vB) | [`03664b9b…ce4c0`](https://mempool.space/signet/tx/03664b9b3a57533a85a569bc37ceefbd4f1bb5a85b011b1bf47f05c3b79ce4c0) |
+
+**Checked on the signet node.** Each transaction was found in its block by its whole ID, and each spends the one before it.
+- **Who signed:** every signature was checked against the keys derived from the two descriptors below. Each payment has two valid signatures, from the two keys in the table. The card's is DEVICE's, `3322bf35`; PHONE is `ed796112` and HELPER is `054b7b33`. HEIR (`401a92d0`) signed nothing.
+- **The card's key** in both wallets is, character for character, the one the card gave on 16 December.
+- **The addresses** are the ones Bitcoin Core derives from the same descriptors:
+  - the funding pays the first wallet's receive address 0;
+  - the move pays the new wallet's receive address 0, `tb1qwjs5ejeesx5g4jcclatdumgtywty6qh60gz7s2eu62kx4epzd4ysw9664x`;
+  - every payment's change, and the check-in, goes to the next change address of the wallet it came from.
+- **The scripts:** steps 5, 6 and 8 spend plain Savings' 105-byte script. Steps 9 to 12 spend the 135-byte P2WSH `or_d` script through its 2 of 3: their witness items are 0, two signatures and the script, as in the design note ([`savings-segwit-heir.md`](savings-segwit-heir.md), Section 3).
+- **The card's signatures are 71 or 72 bytes,** because it doesn't pick shorter ones. So steps 9 and 10 are 209 vB and steps 11 and 12 are 166 vB, a byte more than with key files.
+- **Steps 5, 6, 9, 10 and 12 pay the faucet's own address** (`tb1p4tp4…sdent4`), the funding's output 0.
+
+**Seen on screen.** These are from Brent's screenshots and notes, and can't be checked on the chain:
+- **Before the run:** the probe showed card `2f2817b2` with 5 PIN tries left. The authenticity check was skipped.
+- **Step 5,** with only the card's signature: `error: not enough keys have approved this payment`.
+- **Step 6,** the one deliberate wrong PIN: `error: wrong PIN; nothing was signed. 4 tries left before the card blocks its PIN for good.` The right PIN then added the signature.
+- **Step 8:** "Move to approve" showed HEIR's key (`401a92d0`), the 12-block delay, and the address from step 7.
+- **After step 11,** `balance` showed one coin, 0.00246762 BTC, with "heir path opens in 12 blocks". That's what it says before the check-in's first confirmation; with one, it says 11.
+
+**What differed:** in step 1, the long line that compares the card's key was pasted twice onto one line, and PowerShell rejected it. Brent compared the key by eye instead. The check above confirms it.
+
+**Blocks can be slow.** By their own timestamps, blocks 335,934, 335,937 and 335,941 each came 30 minutes after the one before.
+
+**The two wallets.** Public descriptors only, test keys on signet, so anyone can check the addresses. The keys are PHONE, DEVICE (the card), HELPER and HEIR, in that order.
+
+Savings with no beneficiary (birthday 335,933):
+
+```
+wsh(sortedmulti(2,[ed796112/87'/1'/0']tpubDCaPHmeCu9NY738PKhCcXjygTtZvA53d9uWzJPm5goMUtEqzJj1R1w2GkUEYsGUPkEivsQ8Vb7eiEGoi9dCN8cmoMpDxJMQsMtt1abYtCow/<0;1>/*,[3322bf35/87'/1'/0']tpubDDPAtESnAS7Gc5HpKGuW8arhoui7Lh9fbTjqUoaBYuc3kuAftoy2trp9u8wyvexkwd2ntJxv5AFzzJCy2rPNkhc6tQ6rv83Yn2TowNjm2qt/<0;1>/*,[054b7b33/87'/1'/0']tpubDChi9TjxMdTgvAxU9PesnivCNL7yL5Zp2KFKX69L9nh96DUsBgzRZT5pziLSpT7D2uqfSnwFZyt4YULa5m6AJUvMXuSG5WPdqWmBG4TnvUb/<0;1>/*))#e0wsyadv
+```
+
+Savings with a beneficiary (birthday 335,937), in P2WSH:
+
+```
+wsh(or_d(multi(2,[ed796112/87'/1'/0']tpubDCaPHmeCu9NY738PKhCcXjygTtZvA53d9uWzJPm5goMUtEqzJj1R1w2GkUEYsGUPkEivsQ8Vb7eiEGoi9dCN8cmoMpDxJMQsMtt1abYtCow/<0;1>/*,[3322bf35/87'/1'/0']tpubDDPAtESnAS7Gc5HpKGuW8arhoui7Lh9fbTjqUoaBYuc3kuAftoy2trp9u8wyvexkwd2ntJxv5AFzzJCy2rPNkhc6tQ6rv83Yn2TowNjm2qt/<0;1>/*,[054b7b33/87'/1'/0']tpubDChi9TjxMdTgvAxU9PesnivCNL7yL5Zp2KFKX69L9nh96DUsBgzRZT5pziLSpT7D2uqfSnwFZyt4YULa5m6AJUvMXuSG5WPdqWmBG4TnvUb/<0;1>/*),and_v(v:pkh([401a92d0/87'/1'/0']tpubDDNEXRqd6gtzaa9QnCm24S4Yfa4uC7nqiMKoPCTRAoVLcdpKkubMqb1z1yRQax4hptv5Mp1XkFJTgtaHARReQkyaZwm1SBTJHrt6mcaYPdK/<0;1>/*),older(12))))#jdhun4yv
+```
 
 ## Three rules
 
