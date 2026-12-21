@@ -23,3 +23,21 @@ overflow-checks = true
 # Leaves out what no call reaches.
 lto = true
 codegen-units = 1
+
+# Our own crates keep overflow checks, but two RustCrypto crates state that
+# their constant-time code assumes release settings: crypto-bigint's README
+# (0.7.12) says it "assumes an optimized build with debug-assertions = false
+# and overflow-checks = false", and subtle is "intended to be used in release
+# mode" because its debug checks branch on secrets. Either check can add a
+# branch on a secret value even when nothing overflows. A setting here
+# follows the crate's code wherever it's used, generics and inlining
+# included; only macro bodies take the setting of the crate that expands
+# them. build.sh fails if these drift (crates/satkeep-mobile/README.md,
+# "Overflow checks and constant time").
+[profile.phone.package.crypto-bigint]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.subtle]
+overflow-checks = false
+debug-assertions = false

@@ -34,9 +34,21 @@ export SATKEEP_COMMIT
 target_dir=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 library() { echo "$target_dir/$1/phone/libsatkeep_mobile.a"; }
 
+# The settings each crate was really compiled with, from the rustc commands
+# cargo prints (-v): crypto-bigint and subtle without overflow checks or debug
+# assertions, our crates with overflow checks (README.md, "Overflow checks and
+# constant time"). Cleaning those crates first means they're compiled now, so
+# their commands are in the log even after an earlier build.
+build_log=$(mktemp)
+trap 'rm -f "$build_log"' EXIT
 for target in "$phone" "$simulator" "$mac"; do
-  cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked
+  cargo clean -q --profile phone --target "$target" -p crypto-bigint -p subtle -p satkeep-mobile -p satkeep-backup -p satkeep-savings
+  if ! cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked -v >>"$build_log" 2>&1; then
+    tail -n 60 "$build_log" >&2
+    exit 1
+  fi
 done
+./check-phone-profile.py "$phone" "$simulator" "$mac" <"$build_log"
 
 package=swift/Sources/SatkeepMobile
 rm -rf swift/build "$package/Generated" "$package/Resources"
