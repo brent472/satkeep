@@ -20,9 +20,9 @@ final class PhoneKeyEngine {
     // MARK: Where it stands
 
     func state() -> PhoneKeyState {
-        let stored: Data?
-        do { stored = try store.read(.phoneKey) } catch { return .unusable }
-        guard let stored else { return .none }
+        let read: Data?
+        do { read = try store.read(.phoneKey) } catch { return .unusable }
+        guard let stored = read else { return .none }
         guard let item = StoredPhoneKey.decode(stored), opens(item) else { return .unusable }
         return item.checked == nil ? .unchecked : .ready
     }
@@ -46,8 +46,34 @@ final class PhoneKeyEngine {
 
     // MARK: Making it
 
+    /// One `create` at a time: a second while one runs, such as a double
+    /// tap, is `failed` and changes nothing.
+    private let creating = NSLock()
+    private var isCreating = false
+
     /// Throws only a `PhoneKeyOutcome`.
     func create(reason: String) async throws -> PhoneKeyPublicKeys {
+        guard !reason.isEmpty else { throw PhoneKeyOutcome.failed }
+        guard startCreating() else { throw PhoneKeyOutcome.failed }
+        defer { stopCreating() }
+        return try await createAlone(reason: reason)
+    }
+
+    private func startCreating() -> Bool {
+        creating.lock()
+        defer { creating.unlock() }
+        if isCreating { return false }
+        isCreating = true
+        return true
+    }
+
+    private func stopCreating() {
+        creating.lock()
+        isCreating = false
+        creating.unlock()
+    }
+
+    private func createAlone(reason: String) async throws -> PhoneKeyPublicKeys {
         switch state() {
         case .ready, .unusable:
             throw PhoneKeyOutcome.alreadyHasOne
@@ -115,6 +141,14 @@ final class PhoneKeyEngine {
         let checked = try await withChipAnswer(reference: reference, oneTimeKey: oneTimeKey, reason: reason) { unlock in
             try checkPhoneKey(locked: item.locked, unlock: unlock, expected: expected)
         }
+        // Rust only returns `expected`, but nothing is written as checked
+        // unless it's exactly that.
+        guard checked == expected else { throw CheckFailed.refused }
+        // And only over the same item and chip key that were checked: nothing
+        // changed them while Face ID was asked.
+        guard let now = try store.read(.phoneKey), StoredPhoneKey.decode(now) == item,
+            try store.read(.chipKey) == reference
+        else { throw PhoneKeyOutcome.failed }
         var ready = item
         ready.checked = .init(checked)
         try store.write(.phoneKey, ready.encoded())
@@ -158,6 +192,8 @@ final class PhoneKeyEngine {
     // MARK: Opening Satkeep
 
     func unlockSatkeep(reason: String) async -> UnlockOutcome {
+        // LocalAuthentication needs words to show.
+        guard !reason.isEmpty else { return .failed }
         let context = approvals.newContext(reason: reason)
         defer { context.invalidate() }
         do {

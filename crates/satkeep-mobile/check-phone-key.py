@@ -15,8 +15,12 @@ package; SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
 - Nothing public, except UniFFI's conversions for the agreed types, takes or
   gives a type that holds bytes (BYTES below), or anything at all (Any, a
   generic).
-- No source outside the tests makes a P-256 key in software
-  (P256.KeyAgreement.PrivateKey() rather than SecureEnclave's).
+- No source outside the tests makes a P-256 key in software: no
+  P256.KeyAgreement or P256.Signing PrivateKey but SecureEnclave's.
+- Nothing public hides from the symbol graph: no `@_spi`, no public name
+  starting with `_`, and `@_documentation` only on UniFFI's own conversions,
+  in the generated Swift.
+- PhoneKeyPublicKeys has exactly its two fields.
 
 The bridge in the app repo can see only what's public here. Text can carry
 anything, so a String isn't caught: the rule that Z exists in one function,
@@ -44,6 +48,10 @@ PHONE_KEY_CALLS = {
 }
 # UniFFI's own, which carries nothing.
 UNIFFI = {"uniffiEnsureSatkeepMobileInitialized"}
+# The only properties PhoneKeyPublicKeys may have.
+PUBLIC_KEYS_FIELDS = {"fingerprint", "savingsKey"}
+# What UniFFI hides from documentation: its conversions, and their members.
+HIDDEN_BY_UNIFFI = re.compile(r"(?:\w+ )*(?:struct|func|enum|protocol) (?:FfiConverter\w*|lift|lower|read|write)\b")
 
 # Types that hold bytes, or hold a key or a secret.
 BYTES = {
@@ -120,6 +128,9 @@ def problems(graphs, calls, sources):
             continue
         if top == "SatkeepPhoneKey" and len(path) > 1 and path[1] not in PHONE_KEY_CALLS:
             found.append(f"{where}: not one of SatkeepPhoneKey's agreed calls")
+        if (top == "PhoneKeyPublicKeys" and len(path) == 2 and symbol.get("kind", {}).get("identifier") == "swift.property"
+                and path[1] not in PUBLIC_KEYS_FIELDS):
+            found.append(f"{where}: PhoneKeyPublicKeys has only {sorted(PUBLIC_KEYS_FIELDS)}")
         what = carries(symbol)
         if what:
             found.append(f"{where}: public, and takes or gives {what}")
@@ -129,10 +140,28 @@ def problems(graphs, calls, sources):
     calls_seen = {s["pathComponents"][1] for s in public if s.get("pathComponents", [None])[0] == "SatkeepPhoneKey" and len(s["pathComponents"]) > 1}
     for call in sorted(PHONE_KEY_CALLS - calls_seen):
         found.append(f"SatkeepPhoneKey.{call}: agreed, but not in the symbol graph")
+    found += source_problems(sources)
+    return found
+
+
+def source_problems(sources):
+    found = []
+    names = [pathlib.PurePath(name).name for name, _ in sources]
+    if "PhoneKeyParts.swift" not in names or "satkeep_mobile.swift" not in names:
+        return [f"the sources are missing or incomplete: {names}"]
     for name, text in sources:
-        for match in re.finditer(r"(?<![\w.])(SecureEnclave\.)?P256\.(KeyAgreement|Signing)\.PrivateKey\s*\(", text):
+        generated = pathlib.PurePath(name).name == "satkeep_mobile.swift"
+        code = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+        for match in re.finditer(r"(SecureEnclave\s*\.\s*)?P256\s*\.\s*(KeyAgreement|Signing)\s*\.\s*PrivateKey\b", code):
             if not match[1]:
-                found.append(f"{name}: makes a P-256 key in software, which only the tests may")
+                found.append(f"{name}: names a P-256 private key in software, which only the tests may")
+        if "@_spi" in code:
+            found.append(f"{name}: @_spi hides something public from the check")
+        for match in re.finditer(r"\b(?:public|open)\s+(?:[\w()]+\s+)*?(?:func|var|let|struct|enum|class|protocol|typealias|case)\s+_", code):
+            found.append(f"{name}: a public name starting with _: {match[0]}")
+        for match in re.finditer(r"@_documentation\([^)]*\)\s*(?:#endif\s*)?([^\n{(:<]*)", code):
+            if not generated or not HIDDEN_BY_UNIFFI.match(match[1].replace("@Sendable ", "").strip()):
+                found.append(f"{name}: @_documentation hides {match[1].strip() or 'something'} from the check")
     return found
 
 
@@ -191,22 +220,44 @@ SELF_TESTS = {
     "an Any": broken(symbol(["UnlockOutcome", "detail"], fragment("keyword", "Any"))),
     "a generic call": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], generics=True)),
     "an extra call": broken(symbol(["SatkeepPhoneKey", "unlockForever()"])),
+    "a third public keys field": broken(dict(symbol(["PhoneKeyPublicKeys", "note"], fragment("typeIdentifier", "String")),
+                                             kind={"identifier": "swift.property"})),
     "an agreed call missing": broken(remove=["SatkeepPhoneKey", "publicKeys()"]),
     "an empty graph": [{"symbols": []}],
 }
-SOFTWARE_KEY = ("Chip.swift", "let key = P256.KeyAgreement.PrivateKey()")
-REAL_KEY = ("Chip.swift", "try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: d)")
+GENERATED = ("Generated/satkeep_mobile.swift", """
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLibraryInfo: FfiConverterRustBuffer {
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ value: FfiType) throws -> SwiftType {
+""")
+REAL = [("PhoneKey/PhoneKeyParts.swift", "try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: d)"), GENERATED]
+SOURCE_TESTS = {
+    "a software key": "let key = P256.KeyAgreement.PrivateKey()",
+    "a software key, written out": "let key = CryptoKit.P256.KeyAgreement.PrivateKey()",
+    "a software key, by its type": "let key: P256.Signing.PrivateKey = .init()",
+    "an @_spi call": "@_spi(Bridge) public static func z() -> Data { z }",
+    "a public _ call": "public static func _z() -> Data { z }",
+    "a hidden public call": "@_documentation(visibility: private)\npublic func z() -> Data { z }",
+}
 
 
 def self_test():
     failed = []
-    if problems([good_graph()], SELF_CALLS, [REAL_KEY]):
-        failed.append(f"the good graph fails: {problems([good_graph()], SELF_CALLS, [REAL_KEY])}")
+    if problems([good_graph()], SELF_CALLS, REAL):
+        failed.append(f"the good graph fails: {problems([good_graph()], SELF_CALLS, REAL)}")
     for name, graphs in SELF_TESTS.items():
-        if not problems(graphs, SELF_CALLS, [REAL_KEY]):
+        if not problems(graphs, SELF_CALLS, REAL):
             failed.append(f"passes with {name}")
-    if not problems([good_graph()], SELF_CALLS, [SOFTWARE_KEY]):
-        failed.append("passes with a software key in the sources")
+    for name, text in SOURCE_TESTS.items():
+        if not problems([good_graph()], SELF_CALLS, REAL + [("PhoneKey/Extra.swift", text)]):
+            failed.append(f"passes with {name}")
+    if not problems([good_graph()], SELF_CALLS, REAL[:1]):
+        failed.append("passes with the generated Swift missing")
     return failed
 
 
@@ -216,7 +267,7 @@ def main():
         for line in failed:
             print(f"::error::check-phone-key.py's own check {line}")
         return 1
-    print(f"check-phone-key.py: its own {len(SELF_TESTS) + 2} checks pass")
+    print(f"check-phone-key.py: its own {len(SELF_TESTS) + len(SOURCE_TESTS) + 2} checks pass")
 
     graph_dir, sources_dir = map(pathlib.Path, sys.argv[1:3])
     files = sorted(graph_dir.glob("SatkeepMobile.symbols.json")) + sorted(graph_dir.glob("SatkeepMobile@*.symbols.json"))

@@ -104,11 +104,51 @@ final class TestApprovals: Approvals {
         status
     }
 
+    /// While true, approvals wait until `releaseApprovals()`, like Face ID
+    /// still on screen.
+    var holdApprovals = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var asked: [CheckedContinuation<Void, Never>] = []
+    private let lock = NSLock()
+
     func approve(_ context: LAContext) async throws {
         if let error = nextError {
             nextError = nil
             throw error
         }
+        if holdApprovals {
+            await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                waiting.append(held)
+                let toWake = asked
+                asked = []
+                lock.unlock()
+                toWake.forEach { $0.resume() }
+            }
+        }
         (context as! TestContext).approved = true
+    }
+
+    /// Returns once an approval is waiting.
+    func waitForAnApproval() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if waiting.isEmpty {
+                asked.append(continuation)
+                lock.unlock()
+            } else {
+                lock.unlock()
+                continuation.resume()
+            }
+        }
+    }
+
+    func releaseApprovals() {
+        lock.lock()
+        holdApprovals = false
+        let toWake = waiting
+        waiting = []
+        lock.unlock()
+        toWake.forEach { $0.resume() }
     }
 }

@@ -13,7 +13,7 @@ package=$(cd "${1:-$here/swift}" && pwd)
 cd "$here"
 
 # How many tests swift/Tests has. Change it when you add or remove one.
-tests=30
+tests=33
 
 results=$(mktemp -d)
 trap 'rm -rf "$results"' EXIT
@@ -24,7 +24,7 @@ swift test --package-path "$package" 2>&1 | tee "$results/mac.log"
 # The phone key's rules, on what the package actually offers: nothing public
 # can carry the chip's answer Z, and no software chip key outside the tests.
 rm -rf "$package"/.build/*/symbolgraph
-swift package --package-path "$package" dump-symbol-graph > "$results/graph.log"
+swift package --package-path "$package" dump-symbol-graph --include-spi-symbols > "$results/graph.log"
 graphs=$(ls -d "$package"/.build/*/symbolgraph)
 ./check-phone-key.py "$graphs" "$package/Sources/SatkeepMobile"
 

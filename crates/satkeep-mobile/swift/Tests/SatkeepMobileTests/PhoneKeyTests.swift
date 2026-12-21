@@ -189,6 +189,36 @@ final class PhoneKeyTests: XCTestCase {
         XCTAssertTrue(approvals.contexts.allSatisfy(\.invalidated))
     }
 
+    func testTwoCreatesAtOnceMakeOneKey() async throws {
+        approvals.holdApprovals = true
+        let first = Task { try await self.engine.create(reason: "r") }
+        await approvals.waitForAnApproval()
+        await expectOutcome(.failed) { _ = try await self.engine.create(reason: "r") }
+        approvals.releaseApprovals()
+        let keys = try await first.value
+        XCTAssertEqual(try engine.publicKeys(), keys)
+        XCTAssertEqual(chip.keys.count, 1)
+    }
+
+    func testNothingIsWrittenAsCheckedIfTheItemChangedDuringFaceId() async throws {
+        approvals.holdApprovals = true
+        let first = Task { try await self.engine.create(reason: "r") }
+        await approvals.waitForAnApproval()
+        engine.forget()
+        approvals.releaseApprovals()
+        await expectOutcome(.failed) { _ = try await first.value }
+        XCTAssertNil(store.items[.phoneKey])
+        XCTAssertEqual(engine.state(), .none)
+    }
+
+    func testNoWordsIsRefusedBeforeAnything() async throws {
+        await expectOutcome(.failed) { _ = try await self.engine.create(reason: "") }
+        let unlocked = await engine.unlockSatkeep(reason: "")
+        XCTAssertEqual(unlocked, .failed)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(approvals.contexts.isEmpty)
+    }
+
     func testOutcomesFromFaceIdAndTheChip() {
         let cases: [(Error, PhoneKeyOutcome)] = [
             (LAError(.userCancel), .cancelled), (LAError(.appCancel), .cancelled),
