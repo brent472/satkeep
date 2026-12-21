@@ -46,7 +46,7 @@ So the 16 bytes are locked to that chip key, and kept on the phone. Locking need
 4. **Derives the public keys from `W`**, and returns them only if they're exactly `expected` and exactly the locked key's own label. Otherwise `KeyDoesNotMatch`.
 5. **Wipes** `W`, the words, the seed and `K`. `Z` is wiped too: the call takes it into a wiping buffer first.
 
-**Why `expected`:** anyone with `Q` can lock words of their own to it, and their locked key opens with this phone's chip, with a label that matches its own words. The app keeps the public keys checked when the key was made, and passes them as `expected` at every use. A swapped locked key is refused, however it was made.
+**Why `expected`:** anyone with `Q` can lock words of their own to it, and their locked key opens with this phone's chip, with a label that matches its own words. The app keeps the public keys checked when the key was made, and passes them as `expected` at every use. A swapped locked key is refused, however it was made. That holds while the stored public keys are the owner's: the app keeps them in the same Keychain item as the locked key, so whatever can rewrite that item whole, keys and all, can put its own key in place (the app's design note, "What this doesn't protect against"). Checking against public keys held elsewhere, such as the Savings setup the other keys keep, is for the signing calls (step 5).
 
 **Where `Z` comes from:** the chip computes it after Face ID or the passcode, from `E`. Swift first checks that `Q` in the locked key is its own chip key's.
 
