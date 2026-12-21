@@ -35,8 +35,12 @@ import pathlib
 import re
 import sys
 
-# The public types and calls the package itself adds, beside calls.txt's.
-PACKAGE = {"SatkeepPhoneKey", "PhoneKeyState", "PhoneKeyPublicKeys", "PhoneKeyOutcome", "UnlockOutcome", "FaceIdStatus"}
+# The public types and calls the package itself adds, beside calls.txt's:
+# step 2's Savings rules check, then the phone key's.
+PACKAGE = {
+    "checkSavingsRules", "SavingsRulesCheck", "SavingsRulesCheckError",
+    "SatkeepPhoneKey", "PhoneKeyState", "PhoneKeyPublicKeys", "PhoneKeyOutcome", "UnlockOutcome", "FaceIdStatus",
+}
 # SatkeepPhoneKey's calls: the note's list, "The Swift package".
 PHONE_KEY_CALLS = {
     "state()",
