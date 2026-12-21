@@ -104,7 +104,7 @@ jobs:
         env:
           DATABASES: ${{ steps.analyze.outputs.db-locations }}
         run: |
-          database=$(python3 -c 'import json, os; print(json.loads(os.environ["DATABASES"])["swift"])')
+          database=$(python3 -c 'import json, os; d = json.loads(os.environ["DATABASES"])["swift"]; print(d if isinstance(d, str) else d[0])')
           .github/scripts/check_swift_scanned.py "$database" crates/satkeep-mobile/swift/Sources
       # Even if the check above failed: what was found is still worth seeing.
       - if: ${{ !cancelled() && steps.analyze.outcome == 'success' }}
