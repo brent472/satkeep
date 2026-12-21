@@ -38,13 +38,16 @@ So the 16 bytes are locked to that chip key, and kept on the phone. Locking need
 
 ## Opening
 
-`check_phone_key(locked, Z, expected)`, in Rust:
+`check_phone_key(locked, unlock_0, unlock_1, unlock_2, unlock_3, expected)`, in Rust:
 
-1. **Reads the locked key** (`locked_key_header` does this alone): the layout below, with `Q` and `E` checked as points on P-256.
-2. **`K`** from `Z`, `E` and `Q`, as above. A `Z` that isn't 32 bytes is `DidNotOpen`.
-3. **Opens `W`.** A wrong `Z`, or any changed byte, fails the tag: `DidNotOpen`.
-4. **Derives the public keys from `W`**, and returns them only if they're exactly `expected` and exactly the locked key's own label. Otherwise `KeyDoesNotMatch`.
-5. **Wipes** `W`, the words, the seed and `K`. `Z` is wiped too: the call takes it into a wiping buffer first.
+1. **Builds `Z`** from the four numbers, straight into a 32-byte buffer that wipes itself. They're 64-bit, big-endian and in order: `unlock_0` is `Z`'s bytes 0 to 7, `unlock_1` is 8 to 15, `unlock_2` is 16 to 23, and `unlock_3` is 24 to 31.
+2. **Reads the locked key** (`locked_key_header` does this alone): the layout below, with `Q` and `E` checked as points on P-256.
+3. **`K`** from `Z`, `E` and `Q`, as above.
+4. **Opens `W`.** A wrong `Z` (another chip's, all zeros, or the numbers in the wrong byte order or the wrong place) or any changed byte fails the tag: `DidNotOpen`.
+5. **Derives the public keys from `W`**, and returns them only if they're exactly `expected` and exactly the locked key's own label. Otherwise `KeyDoesNotMatch`.
+6. **Wipes** `W`, the words, the seed, `Z` and `K`.
+
+**Why four numbers:** numbers cross from Swift to Rust without a buffer. As bytes, UniFFI would copy `Z` into a Swift array and then a Rust buffer, and free both without wiping them.
 
 **Why `expected`:** anyone with `Q` can lock words of their own to it, and their locked key opens with this phone's chip, with a label that matches its own words. The app keeps the public keys checked when the key was made, and passes them as `expected` at every use. A swapped locked key is refused, however it was made. That holds while the stored public keys are the owner's: the app keeps them in the same Keychain item as the locked key, so whatever can rewrite that item whole, keys and all, can put its own key in place (the app's design note, "What this doesn't protect against"). Checking against public keys held elsewhere, such as the Savings setup the other keys keep, is for the signing calls (step 5).
 
@@ -86,7 +89,7 @@ All lengths in bytes. The version is 1.
 | `RandomFailed` | The phone's random source gave an error, or gave 4 one-time keys in a row that weren't valid. Nothing is made |
 | `LockedKeyNotReadable` | The locked key isn't the layout above, or its `Q` or `E` isn't a point |
 | `LockedKeyVersion` | A version other than 1 |
-| `DidNotOpen` | `Z` isn't 32 bytes, or doesn't open it: another chip's `Z`, or changed bytes |
+| `DidNotOpen` | `Z` doesn't open it: another chip's `Z`, all zeros, its numbers in the wrong byte order or place, or changed bytes |
 | `KeyDoesNotMatch` | It opened, but its words don't give exactly `expected` and its own label |
 | `Other` | Anything else. Not used today |
 
@@ -106,7 +109,7 @@ Each is a fixed name. None repeats what was passed in.
 - **Copies in memory.**
   - Rust wipes `W`, the words, the seed, `e`, `Z` and `K`.
   - The BIP32 master key isn't wiped: the `bitcoin` crate's `Xpriv` can't be (`satkeep-savings` README).
-  - UniFFI copies `Z` out of the buffer Swift hands it, then frees that buffer without wiping it.
+  - `Z` crosses from Swift as four numbers, so it's never in a buffer that isn't wiped. Copies in registers and on the stack are left: they can't be wiped, and they're short-lived.
   - iOS gives no promise that no other copy remains.
 - **Only Swift's choice makes `Q` the chip's.** Rust locks to whatever `Q` it's given.
 
@@ -160,6 +163,16 @@ fc57c0024b03db164fe15e26b611b3fa74536561b6924c0660cc30dab7835c70
 <!-- vector: unlock -->
 ```text
 df34e088e7468038458e692af522658cef7d8b85818de34a6eeb5791235f4052
+```
+
+The same `Z`, as the four numbers `check_phone_key` takes: `unlock_0` to `unlock_3`, one a line, in hexadecimal:
+
+<!-- vector: unlock-numbers -->
+```text
+df34e088e7468038
+458e692af522658c
+ef7d8b85818de34a
+6eeb5791235f4052
 ```
 
 `K`:

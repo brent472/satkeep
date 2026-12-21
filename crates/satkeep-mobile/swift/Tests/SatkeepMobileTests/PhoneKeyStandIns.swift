@@ -59,9 +59,20 @@ final class SoftwareChip: Chip {
 final class MemoryStore: PhoneKeyStore {
     var items: [StoredItem: Data] = [:]
     private(set) var writes = 0
+    /// Like protected data on a locked phone. The first answers come from
+    /// `nextAvailable`, in order; after that it's `available`.
+    var available = true
+    var nextAvailable: [Bool] = []
+    /// What reading each item throws.
+    var readErrors: [StoredItem: Error] = [:]
+
+    func isAvailable() async -> Bool {
+        nextAvailable.isEmpty ? available : nextAvailable.removeFirst()
+    }
 
     func read(_ item: StoredItem) throws -> Data? {
-        items[item]
+        if let error = readErrors[item] { throw error }
+        return items[item]
     }
 
     func write(_ item: StoredItem, _ data: Data) throws {

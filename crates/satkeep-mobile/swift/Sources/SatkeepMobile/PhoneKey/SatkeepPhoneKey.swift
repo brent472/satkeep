@@ -13,8 +13,8 @@ import Foundation
 /// every call that asks for Face ID takes them as `reason`.
 public enum SatkeepPhoneKey {
     /// Where the phone key stands, from what's stored. Asks for nothing.
-    public static func state() -> PhoneKeyState {
-        PhoneKeyEngine.real.state()
+    public static func state() async -> PhoneKeyState {
+        await PhoneKeyEngine.real.state()
     }
 
     /// Whether the phone can ask for Face ID, or only for its passcode, or
@@ -37,8 +37,8 @@ public enum SatkeepPhoneKey {
 
     /// The public keys checked when the key was made. Asks for nothing.
     /// Refuses unless the state is `ready`.
-    public static func publicKeys() throws -> PhoneKeyPublicKeys {
-        try PhoneKeyEngine.real.publicKeys()
+    public static func publicKeys() async throws -> PhoneKeyPublicKeys {
+        try await PhoneKeyEngine.real.publicKeys()
     }
 
     /// Deletes the phone key and the chip's key. For the test app only: the
@@ -61,6 +61,10 @@ public enum PhoneKeyState: String, Equatable, Sendable {
     /// There's a phone key, but this phone can't open it: the chip's key is
     /// gone or isn't the one it's locked to. Nothing is deleted.
     case unusable
+    /// Not known right now: the phone is locked, or its Keychain gave an error
+    /// other than "not found". It says nothing about the key, so the app shows
+    /// nothing new and asks again when it next comes to the front.
+    case cantTell
 }
 
 /// The phone key's public keys: what Savings needs from it.

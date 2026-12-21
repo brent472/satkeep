@@ -3,7 +3,9 @@
 //! Nothing is printed.
 
 use p256::elliptic_curve::sec1::ToSec1Point;
-use satkeep_mobile::{PhoneKeyRefusal, check_phone_key, locked_key_header, savings_addresses, seal_new_phone_key};
+use satkeep_mobile::{
+    PhoneKeyInfo, PhoneKeyRefusal, check_phone_key, locked_key_header, savings_addresses, seal_new_phone_key,
+};
 
 struct Chip(p256::SecretKey);
 
@@ -34,6 +36,13 @@ impl Chip {
     }
 }
 
+/// What Swift does with the chip's answer: four big-endian numbers, in order.
+fn check(locked: &[u8], z: &[u8], expected: PhoneKeyInfo) -> Result<PhoneKeyInfo, PhoneKeyRefusal> {
+    let number = |at: usize| u64::from_be_bytes(z[at..at + 8].try_into().unwrap());
+    assert_eq!(z.len(), 32);
+    check_phone_key(locked.to_vec(), number(0), number(8), number(16), number(24), expected)
+}
+
 fn getrandom_bytes(out: &mut [u8]) {
     use chacha20poly1305::aead::common::getrandom::{SysRng, rand_core::TryRng};
     SysRng.try_fill_bytes(out).expect("the test machine's random source");
@@ -46,7 +55,7 @@ fn make_check_and_use_the_public_keys() {
     let header = locked_key_header(new.locked.clone()).unwrap();
     assert_eq!(header.chip_key, chip.compressed(), "Swift checks this is its own chip key");
     assert_eq!(header.one_time_key.len(), 33);
-    let checked = check_phone_key(new.locked.clone(), chip.unlock(&new.locked), new.info.clone()).unwrap();
+    let checked = check(&new.locked, &chip.unlock(&new.locked), new.info.clone()).unwrap();
     assert_eq!(checked, new.info);
     // The Savings key is in the form savings_addresses takes.
     let other = || seal_new_phone_key(Chip::new().public()).unwrap().info.savings_key;
@@ -64,8 +73,8 @@ fn refusals_are_fixed_names() {
         (seal_new_phone_key(vec![4; 65]).err(), PhoneKeyRefusal::ChipKeyNotReadable),
         (locked_key_header(b"SKPK".to_vec()).err(), PhoneKeyRefusal::LockedKeyNotReadable),
         (locked_key_header([b"SKPK".as_slice(), &[2]].concat()).err(), PhoneKeyRefusal::LockedKeyVersion),
-        (check_phone_key(new.locked.clone(), vec![0; 32], new.info.clone()).err(), PhoneKeyRefusal::DidNotOpen),
-        (check_phone_key(new.locked.clone(), chip.unlock(&new.locked), other).err(), PhoneKeyRefusal::KeyDoesNotMatch),
+        (check_phone_key(new.locked.clone(), 0, 0, 0, 0, new.info.clone()).err(), PhoneKeyRefusal::DidNotOpen),
+        (check(&new.locked, &chip.unlock(&new.locked), other).err(), PhoneKeyRefusal::KeyDoesNotMatch),
     ];
     for (got, expected) in cases {
         assert_eq!(got, Some(expected));
@@ -81,7 +90,7 @@ fn the_unlock_and_the_words_never_come_back() {
     let new = seal_new_phone_key(chip.public()).unwrap();
     let unlock = chip.unlock(&new.locked);
     let header = locked_key_header(new.locked.clone()).unwrap();
-    let checked = check_phone_key(new.locked.clone(), unlock.clone(), new.info.clone()).unwrap();
+    let checked = check(&new.locked, &unlock, new.info.clone()).unwrap();
     let everything =
         [new.locked.clone(), header.chip_key, header.one_time_key, format!("{checked:?}{:?}", new.info).into_bytes()]
             .concat();

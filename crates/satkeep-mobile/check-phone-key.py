@@ -14,7 +14,8 @@ package; SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
   internal-phone-key.py made internal.
 - Nothing public, except UniFFI's conversions for the agreed types, takes or
   gives a type that holds bytes (BYTES below), or anything at all (Any, a
-  generic).
+  generic), or a number, because Z crosses to Rust as four of them. The few
+  numbers that are agreed are named in AGREED_NUMBERS.
 - No source outside the tests makes a P-256 key in software: no
   P256.KeyAgreement or P256.Signing PrivateKey but SecureEnclave's.
 - Nothing public hides from the symbol graph: no `@_spi`, no public name
@@ -66,6 +67,18 @@ BYTES = {
     "SharedSecret", "SymmetricKey", "SecureBytes", "PrivateKey", "SecKey", "SecAccessControl", "LAContext",
     "RustBuffer", "ForeignBytes", "AnyObject", "AnyHashable", "NSObject",
 }
+# Z crosses to Rust as four 64-bit numbers, so no public number is allowed but
+# these: two counts from step 2's check, a delay in blocks, and the hash Swift
+# makes for every Hashable type.
+NUMBERS = {
+    "Int", "UInt", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128",
+    "Float", "Double", "Float16", "Float80", "CGFloat", "Decimal", "UUID", "Date", "TimeInterval",
+}
+AGREED_NUMBERS = {
+    ("SavingsRulesCheck", "descriptorsMatched"): "Int",
+    ("SavingsRulesCheck", "addressesMatched"): "Int",
+    ("savingsAddresses",): "UInt16",
+}
 # `[String]` and `[UInt8]` are written as text around a type, so the element
 # type is what's checked. Array is there for `Array<UInt8>` written out.
 
@@ -87,13 +100,22 @@ def conversion_of(name):
     return match[1] if match else None
 
 
+def agreed_number(path):
+    """The one kind of number the public name at `path` may have, or None."""
+    names = tuple(part.split("(")[0] for part in path)
+    if len(names) == 2 and names[1] == "hashValue":
+        return "Int"
+    return AGREED_NUMBERS.get(names)
+
+
 def carries(symbol):
     """What in the declaration could carry bytes, or None."""
     fragments = symbol.get("declarationFragments", [])
+    agreed = agreed_number(symbol.get("pathComponents", []))
     for index, fragment in enumerate(fragments):
         kind, spelling = fragment.get("kind"), fragment.get("spelling", "")
         if kind == "typeIdentifier":
-            if spelling in BYTES:
+            if spelling in BYTES or (spelling in NUMBERS and spelling != agreed):
                 return spelling
         elif kind == "keyword" and spelling in ("Any", "some", "any"):
             return spelling
@@ -186,7 +208,7 @@ def symbol(path, *fragments, access="public", generics=None):
 
 SELF_CALLS = [
     "func libraryInfo() -> LibraryInfo",
-    "internal func checkPhoneKey(locked: Data, unlock: Data, expected: PhoneKeyInfo) throws -> PhoneKeyInfo",
+    "internal func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo",
     "struct LibraryInfo { version: String, commit: String }",
     "internal struct PhoneKeyInfo { fingerprint: String, savingsKey: String }",
 ]
@@ -198,6 +220,8 @@ def good_graph():
     symbols += [symbol(["SatkeepPhoneKey", call], fragment("typeIdentifier", "PhoneKeyState")) for call in PHONE_KEY_CALLS]
     symbols += [symbol(["PhoneKeyPublicKeys", "savingsKey"], fragment("typeIdentifier", "String"))]
     symbols += [symbol(["LibraryInfo", "version"], fragment("typeIdentifier", "String")), text("libraryInfo()")]
+    symbols += [symbol(["SavingsRulesCheck", "addressesMatched"], fragment("typeIdentifier", "Int"))]
+    symbols += [symbol(["PhoneKeyState", "hashValue"], fragment("typeIdentifier", "Int"))]
     symbols += [symbol(["FfiConverterTypeLibraryInfo", "read(from:)"], fragment("typeIdentifier", "Data"))]
     symbols += [symbol(["FfiConverterTypeLibraryInfo_lift(_:)"], fragment("typeIdentifier", "RustBuffer"))]
     symbols += [symbol(["StoredPhoneKey", "locked"], fragment("typeIdentifier", "Data"), access="internal")]
@@ -214,7 +238,11 @@ def broken(*added, remove=None):
 
 
 SELF_TESTS = {
-    "a public Rust phone key call": broken(symbol(["checkPhoneKey(locked:unlock:expected:)"], fragment("typeIdentifier", "Data"))),
+    "a public Rust phone key call": broken(symbol(["checkPhoneKey(locked:unlock0:unlock1:unlock2:unlock3:expected:)"])),
+    "a call that takes a 64-bit number": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], fragment("typeIdentifier", "UInt64"))),
+    "a list of 64-bit numbers": broken(symbol(["PhoneKeyOutcome", "parts"], fragment("text", "["), fragment("typeIdentifier", "UInt64"), fragment("text", "]"))),
+    "a count nobody agreed": broken(symbol(["SavingsRulesCheck", "seconds"], fragment("typeIdentifier", "Int"))),
+    "an agreed count as a wider number": broken(symbol(["SavingsRulesCheck", "addressesMatched"], fragment("typeIdentifier", "UInt64"))),
     "UniFFI's conversion for an internal type": broken(symbol(["FfiConverterTypePhoneKeyInfo_lift(_:)"])),
     "a public type nobody agreed": broken(symbol(["SoftwareChip"])),
     "an extension of Data": broken(symbol(["Data", "unlock"], fragment("typeIdentifier", "Data"))),

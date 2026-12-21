@@ -3,6 +3,10 @@ import Foundation
 import LocalAuthentication
 import Security
 
+#if os(iOS)
+    import UIKit
+#endif
+
 // The three things the phone key needs from the phone, each behind one small
 // interface. The real ones are here. The tests' stand-ins, including a P-256
 // key in software for the chip, are only in the test target, and
@@ -96,7 +100,10 @@ enum StoredItem: String, CaseIterable {
 }
 
 protocol PhoneKeyStore {
-    /// Nil if there's no such item.
+    /// False while the phone is locked, when neither item can be read.
+    func isAvailable() async -> Bool
+    /// Nil only if there's no such item. Anything else that isn't the item is
+    /// an error.
     func read(_ item: StoredItem) throws -> Data?
     /// Replaces the item whole, or adds it.
     func write(_ item: StoredItem, _ data: Data) throws
@@ -123,14 +130,28 @@ struct KeychainStore: PhoneKeyStore {
         ]
     }
 
+    func isAvailable() async -> Bool {
+        #if os(iOS)
+            return await MainActor.run { UIApplication.shared.isProtectedDataAvailable }
+        #else
+            return true
+        #endif
+    }
+
     func read(_ item: StoredItem) throws -> Data? {
         var query = query(item)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return try Self.found(status, result as? Data)
+    }
+
+    /// Nil only for "item not found". Every other error, and a success with no
+    /// data, throws.
+    static func found(_ status: OSStatus, _ data: Data?) throws -> Data? {
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else { throw KeychainError(status: status) }
+        guard status == errSecSuccess, let data else { throw KeychainError(status: status) }
         return data
     }
 

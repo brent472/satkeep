@@ -19,28 +19,57 @@ final class PhoneKeyEngine {
 
     // MARK: Where it stands
 
-    func state() -> PhoneKeyState {
-        let read: Data?
-        do { read = try store.read(.phoneKey) } catch { return .unusable }
-        guard let stored = read else { return .none }
-        guard let item = StoredPhoneKey.decode(stored), opens(item) else { return .unusable }
-        return item.checked == nil ? .unchecked : .ready
+    /// The state, and the item it was read from when it's `unchecked` or
+    /// `ready`.
+    private struct Found {
+        var state: PhoneKeyState
+        var item: StoredPhoneKey?
+    }
+
+    func state() async -> PhoneKeyState {
+        await look().state
+    }
+
+    /// Asks before and after reading, because the phone can lock in between,
+    /// and a locked phone's chip and Keychain say nothing about the key.
+    private func look() async -> Found {
+        guard await store.isAvailable() else { return Found(state: .cantTell) }
+        let found = read()
+        guard await store.isAvailable() else { return Found(state: .cantTell) }
+        return found
+    }
+
+    /// `none` only when the Keychain says there's no phone key. `unusable`
+    /// only when both reads worked and the check failed. Any error on either
+    /// item is `cantTell`: it says nothing about the key.
+    private func read() -> Found {
+        let phoneKey: Data?
+        let chipKey: Data?
+        do {
+            phoneKey = try store.read(.phoneKey)
+            chipKey = try store.read(.chipKey)
+        } catch {
+            return Found(state: .cantTell)
+        }
+        guard let phoneKey else { return Found(state: .none) }
+        guard let chipKey, let item = StoredPhoneKey.decode(phoneKey), opens(item, reference: chipKey) else {
+            return Found(state: .unusable)
+        }
+        return Found(state: item.checked == nil ? .unchecked : .ready, item: item)
     }
 
     /// Whether this phone's chip holds the key `item` is locked to. Asks for
     /// nothing: it compares public keys only.
-    private func opens(_ item: StoredPhoneKey) -> Bool {
-        guard let header = try? lockedKeyHeader(locked: item.locked),
-            let reference = try? store.read(.chipKey),
-            let chipKey = chip.publicKey(reference)
-        else { return false }
+    private func opens(_ item: StoredPhoneKey, reference: Data) -> Bool {
+        guard let header = try? lockedKeyHeader(locked: item.locked), let chipKey = chip.publicKey(reference) else {
+            return false
+        }
         return chipKey.compressedRepresentation == header.chipKey
     }
 
-    func publicKeys() throws -> PhoneKeyPublicKeys {
-        guard state() == .ready, let stored = try? store.read(.phoneKey), let item = StoredPhoneKey.decode(stored),
-            let checked = item.checked
-        else { throw PhoneKeyOutcome.notReady }
+    func publicKeys() async throws -> PhoneKeyPublicKeys {
+        let found = await look()
+        guard found.state == .ready, let checked = found.item?.checked else { throw PhoneKeyOutcome.notReady }
         return PhoneKeyPublicKeys(checked)
     }
 
@@ -74,18 +103,20 @@ final class PhoneKeyEngine {
     }
 
     private func createAlone(reason: String) async throws -> PhoneKeyPublicKeys {
-        switch state() {
+        let found = await look()
+        switch found.state {
         case .ready, .unusable:
             throw PhoneKeyOutcome.alreadyHasOne
+        case .cantTell:
+            // There may be a key: make, change and delete nothing.
+            throw PhoneKeyOutcome.failed
         case .unchecked:
-            guard let stored = try? store.read(.phoneKey), let item = StoredPhoneKey.decode(stored) else {
-                throw PhoneKeyOutcome.failed
-            }
+            guard let item = found.item else { throw PhoneKeyOutcome.failed }
             do {
                 return try await check(item, reason: reason)
             } catch CheckFailed.refused {
                 // Nothing was shown or received with it, so start again.
-                forget()
+                try await forgetRefused()
                 return try await makeAndCheck(reason: reason)
             } catch {
                 throw Self.outcome(of: error)
@@ -111,13 +142,21 @@ final class PhoneKeyEngine {
             try store.write(.phoneKey, item.encoded())
             return try await check(item, reason: reason)
         } catch CheckFailed.refused {
-            forget()
+            try await forgetRefused()
             throw PhoneKeyOutcome.failed
         } catch let outcome as PhoneKeyOutcome {
             throw outcome
         } catch {
             throw Self.outcome(of: error)
         }
+    }
+
+    /// Deletes a key that was refused at its check, unless the phone has locked
+    /// or its Keychain can't be read: the refusal may be only that. The key
+    /// then stays unchecked, and the next `create` checks it again.
+    private func forgetRefused() async throws {
+        guard await state() != .cantTell else { throw PhoneKeyOutcome.failed }
+        forget()
     }
 
     /// Step 5: opens the key with Face ID or the passcode, and checks it gives
@@ -138,8 +177,10 @@ final class PhoneKeyEngine {
         // Before asking for Face ID: is the key locked to this chip at all?
         guard header.chipKey == chipKey.compressedRepresentation else { throw CheckFailed.refused }
         let expected = PhoneKeyInfo(fingerprint: item.made.fingerprint, savingsKey: item.made.savingsKey)
-        let checked = try await withChipAnswer(reference: reference, oneTimeKey: oneTimeKey, reason: reason) { unlock in
-            try checkPhoneKey(locked: item.locked, unlock: unlock, expected: expected)
+        let checked = try await withChipAnswer(reference: reference, oneTimeKey: oneTimeKey, reason: reason) {
+            try checkPhoneKey(
+                locked: item.locked, unlock0: $0, unlock1: $1, unlock2: $2, unlock3: $3, expected: expected
+            )
         }
         // Rust only returns `expected`, but nothing is written as checked
         // unless it's exactly that.
@@ -163,11 +204,15 @@ final class PhoneKeyEngine {
     /// approval comes first, so a cancel is LocalAuthentication's own error;
     /// anything the chip refuses after it is `failed`.
     ///
-    /// `Z` is read from CryptoKit's shared secret and handed to Rust in this
-    /// scope, then overwritten. It's never stored, logged or returned: `use`
-    /// gets it, and gives back only what Rust returned.
+    /// `Z` is read from CryptoKit's shared secret as four numbers, big-endian
+    /// and in order, and handed to Rust in this scope. It's never copied into
+    /// a `Data` or an array, stored, logged or returned: `use` gets the
+    /// numbers, and gives back only what Rust returned. What's left is copies
+    /// in registers and on the stack, which can't be wiped and are
+    /// short-lived. CryptoKit's own copy is CryptoKit's to clear.
     private func withChipAnswer<T>(
-        reference: Data, oneTimeKey: P256.KeyAgreement.PublicKey, reason: String, _ use: (Data) throws -> T
+        reference: Data, oneTimeKey: P256.KeyAgreement.PublicKey, reason: String,
+        _ use: (UInt64, UInt64, UInt64, UInt64) throws -> T
     ) async throws -> T {
         let context = approvals.newContext(reason: reason)
         defer { context.invalidate() }
@@ -179,10 +224,14 @@ final class PhoneKeyEngine {
             throw Self.outcome(of: error)
         }
         return try secret.withUnsafeBytes { bytes in
-            var unlock = Data(bytes)
-            defer { unlock.resetBytes(in: 0..<unlock.count) }
+            guard bytes.count == 32 else { throw PhoneKeyOutcome.failed }
             do {
-                return try use(unlock)
+                return try use(
+                    UInt64(bigEndian: bytes.loadUnaligned(fromByteOffset: 0, as: UInt64.self)),
+                    UInt64(bigEndian: bytes.loadUnaligned(fromByteOffset: 8, as: UInt64.self)),
+                    UInt64(bigEndian: bytes.loadUnaligned(fromByteOffset: 16, as: UInt64.self)),
+                    UInt64(bigEndian: bytes.loadUnaligned(fromByteOffset: 24, as: UInt64.self))
+                )
             } catch is PhoneKeyRefusal {
                 throw CheckFailed.refused
             }
