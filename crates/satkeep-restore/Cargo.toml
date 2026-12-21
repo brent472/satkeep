@@ -25,7 +25,7 @@ bitcoincore-rpc = "0.19.0"   # importdescriptors into the owner's own Bitcoin Co
 clap = { version = "4.6.7", features = ["derive"] } # arguments, as in satkeep-cli
 miniscript = "12.3.7"        # parse the Savings descriptors; check PHONE is in each; write them with PHONE's key
 satkeep-backup = { path = "../satkeep-backup" } # the kit and the unlock; also re-exports bip39 and zeroize
-serde_json = "1.0.154"       # RPC parameters and the descriptor file
+serde_json = "1.0.157"       # RPC parameters and the descriptor file
 
 [dev-dependencies]
 satkeep-restore = { path = ".", features = ["simulated-device"] }
