@@ -55,8 +55,9 @@ protocol Approvals {
     /// earlier approval.
     func newContext(reason: String) -> LAContext
     func faceIdStatus() -> FaceIdStatus
-    /// Face ID or the passcode, with `context`.
-    func approve(_ context: LAContext) async throws
+    /// Face ID or the passcode, with `context`, showing `reason`. The reason
+    /// is passed, not read back from the context, which doesn't keep it.
+    func approve(_ context: LAContext, reason: String) async throws
 }
 
 struct LocalApprovals: Approvals {
@@ -82,8 +83,8 @@ struct LocalApprovals: Approvals {
         }
     }
 
-    func approve(_ context: LAContext) async throws {
-        _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: context.localizedReason)
+    func approve(_ context: LAContext, reason: String) async throws {
+        _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
     }
 }
 

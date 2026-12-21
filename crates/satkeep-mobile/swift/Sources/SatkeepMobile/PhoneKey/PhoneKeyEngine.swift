@@ -173,7 +173,7 @@ final class PhoneKeyEngine {
         defer { context.invalidate() }
         let secret: SharedSecret
         do {
-            try await approvals.approve(context)
+            try await approvals.approve(context, reason: reason)
             secret = try chip.agree(reference, with: oneTimeKey, context: context)
         } catch {
             throw Self.outcome(of: error)
@@ -197,7 +197,7 @@ final class PhoneKeyEngine {
         let context = approvals.newContext(reason: reason)
         defer { context.invalidate() }
         do {
-            try await approvals.approve(context)
+            try await approvals.approve(context, reason: reason)
             return .unlocked
         } catch {
             switch Self.outcome(of: error) {

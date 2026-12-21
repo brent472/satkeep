@@ -50,7 +50,7 @@ final class PhoneKeyTests: XCTestCase {
         XCTAssertTrue(keys.savingsKey.hasSuffix("/<0;1>/*"))
         // One approval, with the app's words, thrown away after.
         XCTAssertEqual(approvals.contexts.count, 1)
-        XCTAssertEqual(approvals.contexts[0].localizedReason, "the passcode screen's words")
+        XCTAssertEqual(approvals.reasons, ["the passcode screen's words"])
         XCTAssertTrue(approvals.contexts[0].invalidated)
         XCTAssertTrue(chip.contexts[0] === approvals.contexts[0])
         // The public keys are written as checked in the same item.
@@ -98,7 +98,7 @@ final class PhoneKeyTests: XCTestCase {
         let outcome = await engine.unlockSatkeep(reason: "Unlock words")
         XCTAssertEqual(outcome, .unlocked)
         XCTAssertEqual(chip.contexts.count, chipUses, "the chip's key wasn't used")
-        XCTAssertEqual(approvals.contexts.last?.localizedReason, "Unlock words")
+        XCTAssertEqual(approvals.reasons.last, "Unlock words")
         XCTAssertTrue(approvals.contexts.last!.invalidated)
     }
 

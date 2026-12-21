@@ -111,7 +111,11 @@ final class TestApprovals: Approvals {
     private var asked: [CheckedContinuation<Void, Never>] = []
     private let lock = NSLock()
 
-    func approve(_ context: LAContext) async throws {
+    /// The words each approval showed, in order.
+    private(set) var reasons: [String] = []
+
+    func approve(_ context: LAContext, reason: String) async throws {
+        reasons.append(reason)
         if let error = nextError {
             nextError = nil
             throw error
