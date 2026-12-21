@@ -1,6 +1,6 @@
 [package]
 name = "satkeep-mobile"
-version = "0.1.0"
+version = "0.2.0"
 description = "The calls the Satkeep iPhone app makes into satkeep-savings"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,19 @@ crate-type = ["lib", "staticlib"]
 [dependencies]
 satkeep-savings = { path = "../satkeep-savings" }
 thiserror.workspace = true
+# The phone key's lock (docs/phone-key-lock.md): the second phone's
+# construction in the backup format, so the same RustCrypto crates and
+# versions as satkeep-backup, already in the build. None is new to it.
+# getrandom: the phone's own random source, through RustCrypto's `Generate`.
+# zeroize: the cipher wipes its key when dropped.
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
+hkdf = "0.13.0"
+# Not used directly: here only for its zeroize feature, as in satkeep-backup.
+hmac = { version = "0.13.0", features = ["zeroize"] }
+# P-256: the only curve the iPhone's secure chip offers.
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh"] }
+sha2 = { version = "0.11.1", features = ["zeroize"] }
+zeroize = "1.9.1"
 # Writes the C functions Swift calls. Without its default features, which are
 # for the code generator (satkeep-mobile-bindgen).
 uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }

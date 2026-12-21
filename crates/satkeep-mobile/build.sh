@@ -12,6 +12,15 @@ mac=aarch64-apple-darwin
 # The lowest versions the package supports; the same as in swift/Package.swift.
 export IPHONEOS_DEPLOYMENT_TARGET=16.4 MACOSX_DEPLOYMENT_TARGET=13.0
 
+# The phone key's random bytes must come from the phone's own source.
+# getrandom only uses another one if the build sets getrandom_backend, so
+# refuse any build that does: docs/phone-key-lock.md, "Randomness".
+if printf '%s\n' "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" | grep -q getrandom_backend ||
+  grep -rqs getrandom_backend ../../.cargo "${CARGO_HOME:-$HOME/.cargo}/config" "${CARGO_HOME:-$HOME/.cargo}/config.toml"; then
+  echo "getrandom_backend is set: the phone key must use the phone's own random source" >&2
+  exit 1
+fi
+
 # The library says which commit it came from, so that has to be true.
 if [ -n "$(git status --porcelain)" ]; then
   echo "commit your changes first: the library names the commit it was built from" >&2

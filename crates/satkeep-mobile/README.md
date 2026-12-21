@@ -1,8 +1,10 @@
 # satkeep-mobile
 
-The calls the Satkeep iPhone app makes into `satkeep-savings`, and the Swift package that wraps them (Milestone 3, Part C, step 2).
+The calls the Satkeep iPhone app makes into `satkeep-savings`, and the Swift package that wraps them (Milestone 3, Part C, steps 2 and 3).
 
-It has no rules of its own: every rule is `satkeep-savings`'. It's fixed to **signet**, and no call takes a network. **Nothing here has run on a real iPhone yet.**
+It has no rules of its own: every rule is `satkeep-savings`'. It's fixed to **signet**, and no call takes a network.
+
+**On a real iPhone:** 0.1.0's Savings rules check passed on Brent's iPhone on 20 December 2026. The phone key's calls haven't run on one yet.
 
 ## The calls
 
@@ -12,8 +14,13 @@ The list is agreed in the app's design note before any code. A new call is added
 | --- | --- | --- |
 | `library_info` | Nothing | The crate's version, and the commit it was built from |
 | `savings_addresses` | The `phone`, `device` and `helper` public keys, as text; `heir` and `heir_delay`, or neither | The Savings descriptor, and its first 20 receive and 20 change addresses. Or a refusal |
+| `seal_new_phone_key` | `chip_key`: the secure chip's P-256 public key, 65 bytes, uncompressed | A new phone key: the locked key, and its fingerprint and Savings public key. Or a refusal |
+| `locked_key_header` | `locked`: a locked key | Its chip key `Q` and one-time key `E`, 33 bytes each, for Swift to ask the chip. Opens nothing |
+| `check_phone_key` | `locked`; `unlock`: the chip's answer `Z`, 32 bytes; `expected`: the public keys stored when the key was made | The same public keys, only if the key opens and gives exactly `expected`. Or a refusal |
 
 - **No call takes or returns a private key or a recovery phrase.** One pasted in a key's place is refused as `KeyNotReadable`.
+- **The phone key's 12 words never leave Rust.** `seal_new_phone_key` makes them from the phone's own random source and returns them only locked. `check_phone_key` opens them, checks them and wipes them. The lock, its layout and its vectors are in [`docs/phone-key-lock.md`](../../docs/phone-key-lock.md).
+- **`Z` goes in and never comes out.** It opens the locked key for good, so it's handled like a private key: no call returns it, and Rust wipes its copy.
 - **A refusal is a fixed name,** plus which key it's about. It never repeats what was passed in.
 - **No call stores anything, uses the network or writes a log.** `satkeep-savings` can also sign, build payments and read backups; no call reaches that code.
 
@@ -96,6 +103,9 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 
 - **iOS 16.4** is the lowest version, because the app's Expo version (58) needs it. Only 64-bit ARM is built: every iPhone that runs iOS 16.4 has it, and so do the simulators on Apple-silicon Macs.
 - **The heir delay** must be at least `satkeep-savings`' minimum, 26,280 blocks. `SavingsPolicy::new` alone doesn't check that, so this crate also runs `HeirDelayRules::DEFAULT`. Both the minimum and the 61,320 blocks in the reference file are placeholders until the outside review.
+- **The phone key's random bytes come only from the phone's own source:** `getrandom` 0.4.3, which on an iPhone calls Apple's `CCRandomGenerateBytes`. A failure is `RandomFailed`, with no fallback, and `build.sh` refuses a build that sets `getrandom_backend` ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md), "Randomness").
+- **The phone key's path is a test-only placeholder,** `m/87'/1'/0'`, as everywhere in `satkeep-savings`.
+- **Copies of `Z` and the words in memory.** Rust wipes its own. UniFFI frees the buffer Swift passed `Z` in without wiping it, and the `bitcoin` crate's `Xpriv` can't be wiped. iOS gives no promise that no other copy remains.
 - **Sums that overflow stop the call** (`overflow-checks`) instead of carrying on with a wrong number. Swift gets an error.
 
 ## Tests
@@ -103,6 +113,9 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 | File | What it proves |
 | --- | --- |
 | `tests/calls.rs` | The library gives every descriptor and address in the reference file, and refuses its five forbidden setups for the right reasons. A delay of 0 or 1 block is refused, and exactly the minimum is accepted. The wrong kind of key is refused in all four places, naming the place. A phrase, a `tprv`, an `xprv` and a WIF are refused in all four, and no part of them is in the refusal |
+| `src/phone_key/tests.rs` | A new phone key opens with its chip's answer and gives its public keys. It doesn't open with another chip's answer, the wrong length, or one changed byte anywhere. Another version is refused by name, and every malformed shape as unreadable. A whole locked key made for other words and the same chip opens, and is refused against the keys stored at creation; so is one whose label isn't its own words. A chip key that isn't a point is refused. A random source that fails, at any of its three draws, makes nothing. The locked key holds neither the 16 bytes nor the words. The published vectors are made and opened exactly, and their P-256 half is the backup format's |
+| `tests/phone_key.rs` | The three calls as Swift calls them, with a software chip key: the header gives the chip's key, the check gives back the keys, which `savings_addresses` takes. Each refusal is a fixed name. Nothing a call returns holds `Z` or the words |
+| `fuzz/fuzz_targets/phone_key.rs` | Reading a locked key from storage never panics, and nothing opens unless it gives exactly the keys made at the start. Run for 60 seconds on every pull request |
 | `.github/scripts/test_check_publish.py` | Publishing is refused for a tag that's another version, on a branch, or on a commit from inside a pull request, and when the approval is missing or isn't Brent's alone |
 | `swift/Tests` | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
 
@@ -113,7 +126,9 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 | `uniffi` 0.33.0 (+ `uniffi_core`, `uniffi_macros` and others) | Mozilla's tool for calling Rust from Swift. Writing that layer by hand would mean our own unsafe code on both sides. The library includes only its small runtime | MPL-2.0 |
 | `uniffi`'s generator, in [`satkeep-mobile-bindgen`](../satkeep-mobile-bindgen/) | Writes the Swift when the library is built. It's in a crate of its own so it stays out of the phone's library | MPL-2.0 |
 
-Both are pinned to exactly the same version, because the two sides must match. MPL-2.0 asks us to share any change to UniFFI's own files. We make none.
+| `p256` 0.14.0, `hkdf` 0.13.0, `chacha20poly1305` 0.11.0, `sha2` 0.11.1, `hmac` 0.13.0, `zeroize` 1.9.1 | The phone key's lock ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md)). The same RustCrypto crates and versions as `satkeep-backup`'s second phone, already in the build; none is new to it. P-256 is the only curve the iPhone's secure chip offers | Apache-2.0 OR MIT; `zeroize` too |
+
+`uniffi` and its generator are pinned to exactly the same version, because the two sides must match. MPL-2.0 asks us to share any change to UniFFI's own files. We make none.
 
 ### Licence notices
 

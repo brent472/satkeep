@@ -21,6 +21,10 @@ serde_json = "1.0"
 satkeep-backup = { path = "../crates/satkeep-backup", features = ["simulated-device"] }
 satkeep-cli = { path = "../crates/satkeep-cli" }
 satkeep-savings = { path = "../crates/satkeep-savings" }
+satkeep-mobile = { path = "../crates/satkeep-mobile" }
+# The software chip key in the phone_key target: the same P-256 crate and
+# version satkeep-mobile uses.
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh"] }
 
 [[bin]]
 name = "psbt"
@@ -60,6 +64,13 @@ bench = false
 [[bin]]
 name = "second_phone"
 path = "fuzz_targets/second_phone.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "phone_key"
+path = "fuzz_targets/phone_key.rs"
 test = false
 doc = false
 bench = false
