@@ -96,6 +96,8 @@ jobs:
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:swift
+          upload: never
+          output: ${{ runner.temp }}/codeql-results
       # A scan that saw no Swift would pass with no alerts. This fails unless
       # every Swift file the app gets, the generated one included, was read.
       - name: Every Swift file in the package was scanned
@@ -104,3 +106,9 @@ jobs:
         run: |
           database=$(python3 -c 'import json, os; print(json.loads(os.environ["DATABASES"])["swift"])')
           .github/scripts/check_swift_scanned.py "$database" crates/satkeep-mobile/swift/Sources
+      # Even if the check above failed: what was found is still worth seeing.
+      - if: ${{ !cancelled() && steps.analyze.outcome == 'success' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
+          category: /language:swift
