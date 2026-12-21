@@ -45,7 +45,7 @@ The phone key, for the app: made on this phone, locked to its secure chip, and o
 | `create(reason:)` | Makes the phone key, locks it to a new chip key, and checks it with one Face ID or passcode. For `unchecked`, checks the same key again; if that can't pass, starts again with a new one. Refuses if a key exists |
 | `unlockSatkeep(reason:)` | Face ID or the passcode. Doesn't open the key |
 | `publicKeys()` | The checked fingerprint and Savings public key. Only when `ready` |
-| `faceIdStatus()` | Whether the phone can ask for Face ID, or only the passcode, or neither. Asks for nothing. **Not in the note's list yet:** see the pull request |
+| `faceIdStatus()` | Whether the phone can ask for Face ID, or only the passcode, or neither. Asks for nothing. The app shows Section 19's Face ID messages from it, and the passcode carries on |
 | `forgetForTest()` | Deletes the phone key and the chip's key. The app's bridge offers it only in the test app |
 
 - **The words the phone shows are the app's,** from Section 19, passed in as `reason`. The package has no wording of its own.
