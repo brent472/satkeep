@@ -130,52 +130,53 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 - **The phone key's random bytes come only from the phone's own source:** `getrandom` 0.4.3, which on an iPhone calls Apple's `CCRandomGenerateBytes`. A failure is `RandomFailed`, with no fallback, and the crate's `build.rs` refuses a build that sets `getrandom_backend`, wherever it's set ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md), "Randomness").
 - **The phone key's path is a test-only placeholder,** `m/87'/1'/0'`, as everywhere in `satkeep-savings`.
 - **Copies of `Z` and the words in memory.** Rust wipes its own. `Z` crosses from Swift as four numbers, so it's never in a buffer that isn't wiped; copies in registers and on the stack can't be wiped, and are short-lived. The `bitcoin` crate's `Xpriv` can't be wiped. iOS gives no promise that no other copy remains.
-- **Sums that overflow stop the call** (`overflow-checks`) instead of carrying on with a wrong number. Swift gets an error. That holds for our own crates and every dependency except `crypto-bigint` and `subtle`, whose constant-time code assumes the checks are off ([below](#overflow-checks-and-constant-time)).
+- **Sums that overflow stop the call** (`overflow-checks`) instead of carrying on with a wrong number. Swift gets an error. That holds for our own crates and every dependency except the RustCrypto crates and `subtle`, which are built as their authors build them, with the checks off ([below](#overflow-checks-and-constant-time)).
 
 ## Overflow checks and constant time
 
-The `phone` profile (in the workspace's `Cargo.toml`) turns overflow checks on, so a wrong sum stops the call. Two crates in the library state that their constant-time code assumes release settings instead:
+**The rule.** Every RustCrypto crate in the library, plus `subtle`, is built with Cargo's release defaults, as its authors build and test it: optimized, with overflow checks and debug assertions off. Our own crates and everything else (`bitcoin`, `miniscript`, `bdk_wallet`, `secp256k1` and the rest) keep the `phone` profile's overflow checks, so a wrong sum stops the call.
 
-- **`crypto-bigint`** (README, from 0.7.12, [crypto-bigint#1411](https://github.com/RustCrypto/crypto-bigint/pull/1411)): its constant-time behaviour assumes an optimized build with `debug-assertions = false` and `overflow-checks = false`, as in Cargo's `release` profile. Either one can add branches on secret values even when no assertion fails and nothing overflows. It does the P-256 arithmetic behind the phone key's lock.
-- **`subtle`** (README): its `debug_assert`s branch on secrets, so it's meant for release mode. Cargo's release mode has both settings off.
+**Why.**
+- **`crypto-bigint`** (README, from 0.7.12, [crypto-bigint#1411](https://github.com/RustCrypto/crypto-bigint/pull/1411)) says its constant-time behaviour assumes an optimized build with `debug-assertions = false` and `overflow-checks = false`, as in Cargo's `release` profile. Either one can add branches on secret values even when no assertion fails and nothing overflows.
+- **`subtle`** (README) says its `debug_assert`s branch on secrets, so it's meant for release mode, which has both settings off.
+- **The same reason reaches further.** `p256` expands `primefield`'s `monty_field_element!` and has its own `field64`/`field32` code, so P-256 field and scalar arithmetic is compiled with `p256`'s setting, not `crypto-bigint`'s. The same goes for `primefield`, `primeorder`, `elliptic-curve`, `ctutils`, `cmov` and the HKDF and ChaCha20-Poly1305 chain: each is code on secrets that its authors build and test with release settings.
 
-So the profile turns both off for those two crates only:
+**The crates** (30 in all, each with its own `[profile.phone.package.…]` entry in the workspace's `Cargo.toml`):
+- **P-256 and big numbers:** `p256`, `primeorder`, `primefield`, `elliptic-curve`, `crypto-bigint`, `wnaf`, `sec1`, `der`, `const-oid`, `base16ct`
+- **ChaCha20-Poly1305, HKDF and SHA-256:** `chacha20poly1305`, `chacha20`, `poly1305`, `universal-hash`, `aead`, `cipher`, `inout`, `hkdf`, `hmac`, `sha2`, `digest`, `block-buffer`, `crypto-common`
+- **Helpers:** `ctutils`, `cmov`, `subtle`, `zeroize`, `hybrid-array`, `cpubits`, `cpufeatures`
 
-```toml
-[profile.phone.package.crypto-bigint]
-overflow-checks = false
-debug-assertions = false
-```
+`ff` and `group` (zkcrypto, not RustCrypto) keep overflow checks; `ff` gives no constant-time guarantees of its own. `zeroize_derive` (RustCrypto) is a proc macro: it runs while compiling, not on the phone.
 
-and the same for `subtle`. Debug assertions are already off in the `phone` profile, but they're set here as well, so turning them on elsewhere can't reach these two crates.
+**Which code a crate's setting covers.** A setting goes with the code of the crate it's written in. That includes generic code compiled where it's used and code inlined into another crate, with LTO or without. A macro's body is the exception: it takes the setting of the crate that expands it. A two-crate test showed each case (21 December 2026, Rust 1.99.1). That's why `p256` itself is on the list, and why the list is every RustCrypto crate rather than only those that state the assumption.
 
-**Which code a crate's setting covers.** A setting goes with the code of the crate it's written in. That includes generic code compiled where it's used and code inlined into another crate, with LTO or without. A macro's body is the exception: it takes the setting of the crate that expands it. A two-crate test showed each case (21 December 2026, Rust 1.99.1). `crypto-bigint`'s macros reach our build only through `primefield`, and they expand only to constants, which are worked out while compiling. So all of `crypto-bigint`'s code that runs on the phone is covered.
+**The check.** `build.sh` builds each target's library from clean with `cargo -v`, and passes the log and `cargo metadata` to `check-phone-profile.py`. It reads the `rustc` command cargo really ran for each crate, for the iPhone, the simulator and the Mac. It fails the build if:
+- a crate on the list isn't optimized, or has overflow checks or debug assertions on;
+- a RustCrypto crate is compiled that isn't on the list, so a new one can't arrive with overflow checks unnoticed. RustCrypto is told by the package's repository (`github.com/RustCrypto/`) or its authors;
+- our crates or any other crate has overflow checks off;
+- a crate on the list, or one of ours, wasn't compiled, so its settings can't be checked or the list is out of date;
+- a compiled file belongs to no package `cargo metadata` knows.
 
-**The check.** `build.sh` rebuilds these crates with `cargo -v` and passes the log to `check-phone-profile.py`. It reads the `rustc` command cargo really ran for each crate, for each of the three targets, and fails the build:
-- if `crypto-bigint` or `subtle` isn't optimized, or has overflow checks or debug assertions on;
-- if `satkeep-mobile`, `satkeep-savings` or `satkeep-backup` has overflow checks off;
-- if any of these wasn't compiled, because then its settings can't be checked.
+It runs in CI on every pull request and when the library is published, because both run `build.sh`. It first checks itself on 20 made-up logs, 17 of them each breaking one rule. Adding a crate to the list means an entry in `Cargo.toml` and a name in `RELEASE_DEFAULTS`; the check fails if they disagree.
 
-It runs in CI on every pull request and when the library is published, because both run `build.sh`. It first checks itself on 13 made-up logs, each breaking one rule.
-
-**What the other crypto crates say** (the versions in `Cargo.lock`, read 21 December 2026). None of them states an assumption about overflow checks or debug assertions, so they keep the profile's overflow checks.
+**What each crate's docs say** (README and crate docs, in the versions in `Cargo.lock`, read 21 December 2026). Only `crypto-bigint` and `subtle` say anything about build settings.
 
 | Crate | What its README and crate docs say |
 | --- | --- |
+| `crypto-bigint` | Constant-time behaviour assumes `debug-assertions = false` and `overflow-checks = false` (above) |
+| `subtle` | Its debug checks branch on secrets; meant for release mode (above) |
 | `ctutils` | Constant-time helpers that `crypto-bigint` builds on. Nothing about build settings |
 | `cmov` | Its conditional moves are inline assembly, guaranteed not to become branches. Nothing about build settings |
 | `p256`, `primeorder` | Operations are constant time, using `subtle` and constant-time formulas, but the generated assembly hasn't been thoroughly assessed. Nothing about build settings |
-| `primefield`, `elliptic-curve`, `wnaf`, `group`, `sec1` | Nothing about constant time or build settings. `wnaf` has one check that runs only with debug assertions, which are off in the `phone` profile |
-| `ff` | Gives no constant-time guarantees of its own; its users must. Nothing about build settings |
+| `primefield`, `elliptic-curve`, `wnaf`, `sec1` | Nothing about constant time or build settings. `wnaf` has one check that runs only with debug assertions |
 | `chacha20poly1305`, `chacha20`, `poly1305` | Constant time; `chacha20poly1305` and `poly1305` add that their portable code is constant time only on processors whose multiplication is. Nothing about build settings |
-| `aead`, `cipher`, `universal-hash`, `inout`, `hkdf`, `hmac`, `sha2`, `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `zeroize` | Nothing about build settings |
-
-**Still open, for the outside review.** `crypto-bigint` gives a reason that also fits other code: an overflow check is a branch, even one that's never taken. The arithmetic in `p256`, `primefield`, `primeorder`, `elliptic-curve` and the ChaCha20-Poly1305 crates keeps its overflow checks, because their authors state no such assumption. Whether to turn them off there too is the reviewer's call.
+| `base16ct` | "Best effort" constant time, without branches or lookup tables. Nothing about build settings |
+| `aead`, `cipher`, `universal-hash`, `inout`, `hkdf`, `hmac`, `sha2`, `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `der`, `const-oid`, `cpubits`, `cpufeatures`, `zeroize` | Nothing about build settings |
 
 **Other profiles.**
-- **`release`:** the exit drill builds `satkeep-cli` and the restore tool with it. It has overflow checks and debug assertions off for every crate, as `crypto-bigint` assumes, so it needs no override. Our own crates don't get overflow checks there; that's unchanged here.
+- **`release`:** the exit drill builds `satkeep-cli` and the restore tool with it. It has overflow checks and debug assertions off for every crate, so the rule already holds there and it needs no override. Our own crates don't get overflow checks there; that's unchanged here.
 - **`dev`:** used for tests and for the signet runs' `cargo build -p satkeep-cli`. It has both settings on and no optimization, so nothing is constant time there. Those builds are for test networks only and aren't shipped.
-- If a profile we ship from ever turns overflow checks or debug assertions on, it needs the same two overrides.
+- If a profile we ship from ever turns overflow checks or debug assertions on, it needs the same 30 overrides.
 
 ## Tests
 
@@ -187,7 +188,7 @@ It runs in CI on every pull request and when the library is published, because b
 | `fuzz/fuzz_targets/phone_key.rs` | Reading a locked key from storage never panics, and nothing opens unless it gives exactly the keys made at the start. Run for 60 seconds on every pull request |
 | `.github/scripts/test_check_publish.py` | Publishing is refused for a tag that's another version, on a branch, or on a commit from inside a pull request, and when the approval is missing or isn't Brent's alone |
 | `swift/Tests/SatkeepMobileTests/PhoneKeyTests.swift` | With the real library and stand-ins for the chip, the Keychain and Face ID: a new key is checked with one approval, showing the app's words, and its keys go straight into `savingsAddresses`. Every row of the note's table: a cancel leaves it `unchecked` and the next create checks the same key; a chip key with no phone key is replaced; a second key is refused; no passcode makes nothing; a key locked to another chip key, a chip that lost its key, or a stored item that doesn't add up is `unusable`, and nothing is deleted; a whole locked key made for other words never becomes ready. Each use gets its own approval, never Unlock Satkeep's. For `cantTell`: a Keychain error on either item, or a locked phone, with nothing stored, an unchecked key and a ready one; nothing changes, and the state comes back after. A refusal while the phone is locked, a chip that fails once and a delete that fails all delete nothing, items that change while they're read aren't `unusable`, and only "item not found" reads as nothing stored. Two creates at once make one key; a key forgotten while Face ID is asked, or at the last step, isn't written back; empty words are refused before anything. Neither what's stored nor the public keys hold `Z`. CryptoKit, sharing no code with Rust, makes the published vectors' `Z`, lock key and sealed bytes exactly, and its answer opens the published key. The vector's four numbers open it only big-endian and in order |
-| `check-phone-profile.py`, run by `build.sh` | From the `rustc` commands cargo really ran: `crypto-bigint` and `subtle` are optimized, with overflow checks and debug assertions off, and our three crates have overflow checks on, for the iPhone, the simulator and the Mac. A crate that wasn't compiled is a failure. It first checks itself on 13 made-up logs, each breaking one rule |
+| `check-phone-profile.py`, run by `build.sh` | From the `rustc` commands cargo really ran, for the iPhone, the simulator and the Mac: the 29 RustCrypto crates and `subtle` are optimized, with overflow checks and debug assertions off; our crates and every other crate have overflow checks on; no RustCrypto crate is compiled that isn't on the list. A listed crate or one of ours that wasn't compiled is a failure. It first checks itself on 20 made-up logs |
 | `check-phone-key.py`, run by `test-swift.sh` | On the built package's symbol graph: everything public is agreed, and it takes and gives only the agreed types, text and yes/no. So nothing the bridge can see holds bytes, a key, a shared secret, `Any` or a generic, or a number but the agreed ones (two counts, the heir delay and Swift's own hash). Text could carry `Z`, so the tests look for it in everything stored and returned. The phone key's Rust calls aren't public. No source outside the tests names a P-256 private key in software. Nothing public hides from the symbol graph (`@_spi`, a `_` name, `@_documentation` outside UniFFI's conversions), and `PhoneKeyPublicKeys` has exactly its two fields. It first checks itself on 30 made-up cases, each breaking one rule, and fails if any passes |
 | `swift/Tests` (the rest) | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
 
