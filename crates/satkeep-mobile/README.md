@@ -103,7 +103,7 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 
 - **iOS 16.4** is the lowest version, because the app's Expo version (58) needs it. Only 64-bit ARM is built: every iPhone that runs iOS 16.4 has it, and so do the simulators on Apple-silicon Macs.
 - **The heir delay** must be at least `satkeep-savings`' minimum, 26,280 blocks. `SavingsPolicy::new` alone doesn't check that, so this crate also runs `HeirDelayRules::DEFAULT`. Both the minimum and the 61,320 blocks in the reference file are placeholders until the outside review.
-- **The phone key's random bytes come only from the phone's own source:** `getrandom` 0.4.3, which on an iPhone calls Apple's `CCRandomGenerateBytes`. A failure is `RandomFailed`, with no fallback, and `build.sh` refuses a build that sets `getrandom_backend` ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md), "Randomness").
+- **The phone key's random bytes come only from the phone's own source:** `getrandom` 0.4.3, which on an iPhone calls Apple's `CCRandomGenerateBytes`. A failure is `RandomFailed`, with no fallback, and the crate's `build.rs` refuses a build that sets `getrandom_backend`, wherever it's set ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md), "Randomness").
 - **The phone key's path is a test-only placeholder,** `m/87'/1'/0'`, as everywhere in `satkeep-savings`.
 - **Copies of `Z` and the words in memory.** Rust wipes its own. UniFFI frees the buffer Swift passed `Z` in without wiping it, and the `bitcoin` crate's `Xpriv` can't be wiped. iOS gives no promise that no other copy remains.
 - **Sums that overflow stop the call** (`overflow-checks`) instead of carrying on with a wrong number. Swift gets an error.

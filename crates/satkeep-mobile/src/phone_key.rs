@@ -163,7 +163,8 @@ fn one_time_key<R: TryCryptoRng + ?Sized>(random: &mut R) -> Result<p256::Secret
     for _ in 0..ONE_TIME_KEY_TRIES {
         let mut bytes = Zeroizing::new([0u8; 32]);
         random.try_fill_bytes(bytes.as_mut()).map_err(|_| LockError::RandomFailed)?;
-        if let Ok(key) = p256::SecretKey::from_bytes(&(*bytes).into()) {
+        let candidate: Zeroizing<p256::FieldBytes> = Zeroizing::new((*bytes).into());
+        if let Ok(key) = p256::SecretKey::from_bytes(&candidate) {
             return Ok(key);
         }
     }
@@ -182,7 +183,8 @@ pub fn seal(
     drop(holder);
     let chip_key = compressed(chip);
     let one_time_key = compressed(&one_time.public_key());
-    let shared = p256::ecdh::diffie_hellman(one_time.to_nonzero_scalar(), chip.as_affine());
+    let scalar = Zeroizing::new(one_time.to_nonzero_scalar());
+    let shared = p256::ecdh::diffie_hellman(&*scalar, chip.as_affine());
     let lock_key = lock_key(shared.raw_secret_bytes().as_ref(), &one_time_key, &chip_key);
 
     let fingerprint = unhex_fingerprint(&keys.fingerprint);

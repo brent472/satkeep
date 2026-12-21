@@ -96,7 +96,7 @@ Each is a fixed name. None repeats what was passed in.
 
 - **One source, the phone's own.** `W`, `e` and the nonce come from `getrandom` 0.4.3, through RustCrypto's `TryCryptoRng` (`getrandom::SysRng`). On an iPhone, `getrandom` 0.4.3 calls Apple's `CCRandomGenerateBytes` (its `src/backends/apple_other.rs`), which draws on iOS's own secure random source. The version is pinned in `Cargo.lock`.
 - **It fails closed, with no fallback.** An error is `RandomFailed`, and nothing is made or stored. There's no second source, no retry with something weaker, and nothing taken from the time or the app.
-- **Nothing can swap the source in.** `getrandom` uses another source only if the build sets its `getrandom_backend` option. `crates/satkeep-mobile/build.sh` fails if it's set, in `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` or a Cargo config file. The publishing workflow runs `build.sh`.
+- **Nothing can swap the source in.** `getrandom` uses another source only if the build sets its `getrandom_backend` option. `satkeep-mobile`'s `build.rs` fails the build if it's set, from any place Cargo reads it: Cargo passes the setting to the build script, wherever it came from. `crates/satkeep-mobile/build.sh` also checks the usual places first. CI and the publishing workflow both build through them.
 - The bitcoin crates carry an older `getrandom`, 0.2.17, which on an iPhone calls the same `CCRandomGenerateBytes`. The phone key doesn't use it.
 
 ## What this doesn't protect against

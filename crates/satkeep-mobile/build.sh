@@ -14,7 +14,9 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.4 MACOSX_DEPLOYMENT_TARGET=13.0
 
 # The phone key's random bytes must come from the phone's own source.
 # getrandom only uses another one if the build sets getrandom_backend, so
-# refuse any build that does: docs/phone-key-lock.md, "Randomness".
+# refuse any build that does: docs/phone-key-lock.md, "Randomness". The
+# crate's build.rs refuses it from anywhere Cargo reads it; this is a second,
+# earlier check of the usual places.
 if printf '%s\n' "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" | grep -q getrandom_backend ||
   grep -rqs getrandom_backend ../../.cargo "${CARGO_HOME:-$HOME/.cargo}/config" "${CARGO_HOME:-$HOME/.cargo}/config.toml"; then
   echo "getrandom_backend is set: the phone key must use the phone's own random source" >&2
