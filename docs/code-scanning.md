@@ -27,7 +27,7 @@ So [`codeql.yml`](../.github/workflows/codeql.yml) scans all four languages, and
 | Scan rust, Scan python, Scan actions | Ubuntu | Read from the source, with nothing built (`build-mode: none`), as default setup did |
 | Scan swift | Mac (`macos-26`) | `build.sh` makes the library first, the same script as CI's Mac job. Then CodeQL watches the package compile for a real iPhone (`xcodebuild`, arm64 only, no signing), and reads every Swift file the compiler reads |
 
-- **Every Swift file must be read.** A scan that read no Swift would pass with no alerts. The last step, [`check_swift_scanned.py`](../.github/scripts/check_swift_scanned.py), fails unless every `.swift` file under the package's `Sources/` is in the scan's copy of what it read, the generated `satkeep_mobile.swift` included. Its tests run in CI's build job.
+- **Every Swift file must be read.** A scan that read no Swift would pass with no alerts. A step after the scan, [`check_swift_scanned.py`](../.github/scripts/check_swift_scanned.py), fails unless every `.swift` file under the package's `Sources/` is in the scan's copy of what it read, the generated `satkeep_mobile.swift` included. Its tests run in CI's build job. Results are uploaded only after it passes: a scan that missed a file would otherwise mark that file's alerts as fixed.
 - **Only what the app gets.** The tests in `swift/Tests` aren't compiled for the iPhone, so they aren't scanned. Nothing in them reaches the app.
 - **The queries:** `security-extended`, for every language. Default setup used the smaller `default` set. The extended set adds lower-confidence and lower-severity checks, so the first run on `main` may raise alerts that default setup never showed, on code that hasn't changed. Each is looked at like any other alert.
 - **Permissions:** each job can read the repo and write scan results (`contents: read`, `security-events: write`), nothing else. The checkout keeps no token. Nothing secret is used.
@@ -53,6 +53,8 @@ On GitHub: **Settings**, then **Rules**, **Rulesets**, and **Protect main**, the
 - Turn on **Require code scanning results**, with tool **CodeQL**, security alerts at **High or higher** and other alerts at **Errors**. A pull request that adds such an alert then can't merge until it's fixed or dismissed with a reason.
 
 Both can wait until the first run on `main` has passed, so `main` isn't blocked by an old alert.
+
+**What the rule can't do.** A pull request runs its own copy of `codeql.yml`. So one that changes the workflow can scan less, and then pass the rule. Default setup couldn't be changed that way. Results from a pull request never touch `main`'s alerts, and its token can't write to the repo, so the rule is only as strong as the review of changes under `.github/`. Every pull request is already reviewed before Brent merges it; a change to `.github/` needs the same care as a change to the wallet's rules.
 
 ### Nothing else
 
