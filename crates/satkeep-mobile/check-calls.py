@@ -23,26 +23,29 @@ def swift_calls(source):
     source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
     source = re.sub(r"//[^\n]*", "", source)
     found = []
-    # Top-level only: UniFFI writes those at the start of a line.
-    pattern = r"^(?:@\w+(?:\([^)]*\))? +)*(?:public|open)\s+(?:final\s+)?(\w+) +(\w+)([^{]*)\{"
+    # Top-level only: UniFFI writes those at the start of a line. Internal
+    # ones are the phone key's, which internal-phone-key.py made internal:
+    # they're listed with "internal" in front.
+    pattern = r"^(?:@\w+(?:\([^)]*\))? +)*(public|open|internal)\s+(?:final\s+)?(\w+) +(\w+)([^{]*)\{"
     for match in re.finditer(pattern, source, flags=re.M):
-        kind, name, rest = match.groups()
+        access, kind, name, rest = match.groups()
+        internal = "internal " if access == "internal" else ""
         if name.startswith("FfiConverter") or name == "uniffiEnsureSatkeepMobileInitialized":
             continue
         # The matching closing brace is the next one at the start of a line.
         body = source[match.end() : source.index("\n}", match.end())]
         if kind == "func":
             rest = re.sub(r"\)\s*(throws)?\s*->\s*", lambda m: f") {m[1]} -> " if m[1] else ") -> ", rest)
-            found.append(f"func {name}{' '.join(rest.split())}")
+            found.append(f"{internal}func {name}{' '.join(rest.split())}")
         elif kind == "struct":
             fields = re.findall(r"^ +public (?:var|let) (\w+: [^\n{=]+)$", body, flags=re.M)
-            found.append(f"struct {name} {{ {', '.join(f.strip() for f in fields)} }}")
+            found.append(f"{internal}struct {name} {{ {', '.join(f.strip() for f in fields)} }}")
         elif kind == "enum":
             cases = re.findall(r"^    case (\w+(?:\([^)]*\))?)", body, flags=re.M)
             cases = [" ".join(c.split()).replace(" )", ")") for c in cases]
-            found.append(f"enum {name} {{ {', '.join(cases)} }}")
+            found.append(f"{internal}enum {name} {{ {', '.join(cases)} }}")
         else:
-            found.append(f"{kind} {name}{' '.join(rest.split())}")
+            found.append(f"{internal}{kind} {name}{' '.join(rest.split())}")
     return found
 
 

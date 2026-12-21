@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Fails if anything outside SatkeepPhoneKey could carry the chip's answer Z,
+or if anything outside the tests could make the software chip key.
+
+    check-phone-key.py SYMBOL_GRAPH_DIR SOURCES_DIR
+
+SYMBOL_GRAPH_DIR holds what `swift package dump-symbol-graph` wrote for the
+package; SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
+(private app repo, docs/app-phone-key.md, "`Z`, the one secret in Swift"):
+
+- Everything public is agreed. Its top-level names are the public entries of
+  calls.txt, UniFFI's conversions for those, and PACKAGE below. Anything else
+  public fails, including the phone key's Rust calls, which
+  internal-phone-key.py made internal.
+- Everything public, except UniFFI's conversions for the agreed types, takes
+  and gives only the agreed types, text and yes/no (TYPES below). So bytes, a
+  key, a shared secret and anything at all (Any, a generic) fail. So does a
+  number, because Z crosses to Rust as four of them: the few that are agreed
+  are in AGREED_NUMBERS, each with its whole declaration.
+- No source outside the tests makes a P-256 key in software: no
+  P256.KeyAgreement or P256.Signing PrivateKey but SecureEnclave's.
+- Nothing public hides from the symbol graph: no `@_spi`, no public name
+  starting with `_`, and `@_documentation` only on UniFFI's own conversions,
+  in the generated Swift.
+- PhoneKeyPublicKeys has exactly its two fields.
+
+The bridge in the app repo can see only what's public here. Text can carry
+anything, so a String isn't caught: the rule that Z exists in one function,
+and the tests that look for it in what's stored and returned, cover that.
+
+The script checks itself on made-up symbol graphs first, each breaking one
+rule, and fails if any of them passes.
+"""
+
+import json
+import pathlib
+import re
+import sys
+
+# The public types and calls the package itself adds, beside calls.txt's:
+# step 2's Savings rules check, then the phone key's.
+PACKAGE = {
+    "checkSavingsRules", "SavingsRulesCheck", "SavingsRulesCheckError",
+    "SatkeepPhoneKey", "PhoneKeyState", "PhoneKeyPublicKeys", "PhoneKeyOutcome", "UnlockOutcome", "FaceIdStatus",
+}
+# SatkeepPhoneKey's calls: the note's list, "The Swift package".
+PHONE_KEY_CALLS = {
+    "state()",
+    "faceIdStatus()",
+    "create(reason:)",
+    "unlockSatkeep(reason:)",
+    "publicKeys()",
+    "forgetForTest()",
+}
+# UniFFI's own, which carries nothing.
+UNIFFI = {"uniffiEnsureSatkeepMobileInitialized"}
+# The only properties PhoneKeyPublicKeys may have.
+PUBLIC_KEYS_FIELDS = {"fingerprint", "savingsKey"}
+# What UniFFI hides from documentation: its conversions, and their members.
+HIDDEN_BY_UNIFFI = re.compile(r"(?:\w+ )*(?:struct|func|enum|protocol) (?:FfiConverter\w*|lift|lower|read|write)\b")
+
+# What public declarations may use beside the agreed types. Hasher and Self are
+# in what Swift makes for every Hashable and Equatable type.
+TYPES = {"String", "Bool", "Self", "Hasher", "Error"}
+# The public numbers, each only as this whole declaration: two counts from step
+# 2's check, a delay in blocks, and the hash Swift makes for Hashable types.
+AGREED_NUMBERS = {
+    ("SavingsRulesCheck", "descriptorsMatched"): "let descriptorsMatched: Int",
+    ("SavingsRulesCheck", "addressesMatched"): "let addressesMatched: Int",
+    ("SavingsRulesCheck", "Refused", "heirDelay"): "let heirDelay: UInt16?",
+    ("savingsAddresses",): "func savingsAddresses(phone: String, device: String, helper: String, heir: String?, "
+                           "heirDelay: UInt16?) throws -> SavingsAddresses",
+}
+HASH_VALUE = "var hashValue: Int { get }"
+
+
+def agreed_types(calls):
+    public, internal = set(), set()
+    for line in calls:
+        match = re.match(r"(internal )?(?:struct|enum) (\w+)", line)
+        if match:
+            (internal if match[1] else public).add(match[2])
+        match = re.match(r"(internal )?func (\w+)", line)
+        if match:
+            (internal if match[1] else public).add(match[2])
+    return public, internal
+
+
+def conversion_of(name):
+    match = re.fullmatch(r"FfiConverterType(\w+?)(?:_lift|_lower)?", name)
+    return match[1] if match else None
+
+
+def declaration(symbol):
+    text = "".join(fragment.get("spelling", "") for fragment in symbol.get("declarationFragments", []))
+    return " ".join(text.split())
+
+
+def agreed_number(symbol):
+    """Whether this is one of the agreed numbers, declared exactly as agreed."""
+    names = tuple(part.split("(")[0] for part in symbol.get("pathComponents", []))
+    if len(names) == 2 and names[1] == "hashValue":
+        return declaration(symbol) == HASH_VALUE
+    return names in AGREED_NUMBERS and declaration(symbol) == AGREED_NUMBERS[names]
+
+
+def carries(symbol, types):
+    """What in the declaration isn't one of `types`, or None."""
+    if symbol.get("swiftGenerics", {}).get("parameters"):
+        return "a generic parameter"
+    if agreed_number(symbol):
+        return None
+    for fragment in symbol.get("declarationFragments", []):
+        kind, spelling = fragment.get("kind"), fragment.get("spelling", "")
+        if kind == "typeIdentifier":
+            if spelling not in types:
+                return spelling
+        elif kind == "keyword" and spelling in ("Any", "some", "any"):
+            return spelling
+        elif kind == "genericParameter":
+            return f"generic {spelling}"
+    return None
+
+
+def problems(graphs, calls, sources):
+    public_calls, internal_calls = agreed_types(calls)
+    allowed = public_calls | PACKAGE | UNIFFI
+    found = []
+    symbols = [symbol for graph in graphs for symbol in graph.get("symbols", [])]
+    public = [s for s in symbols if s.get("accessLevel") in ("public", "open")]
+    if len(public) < 20:
+        return [f"only {len(public)} public symbols: the symbol graph is missing or empty"]
+    # The agreed types, and the types inside them: their own members are
+    # checked here too.
+    types = TYPES | public_calls | PACKAGE
+    types |= {s["pathComponents"][-1] for s in public if len(s.get("pathComponents", [])) > 1
+              and s.get("kind", {}).get("identifier") in ("swift.struct", "swift.enum", "swift.class")
+              and s["pathComponents"][0] in public_calls | PACKAGE}
+    seen = set()
+    for symbol in public:
+        path = symbol.get("pathComponents", [])
+        # A call's name comes with its labels, as in `libraryInfo()`.
+        top = (path[0] if path else symbol.get("names", {}).get("title", "?")).split("(")[0]
+        seen.add(top)
+        where = ".".join(path) or top
+        converted = conversion_of(top)
+        if converted is not None:
+            if converted not in public_calls:
+                found.append(f"{where}: UniFFI's conversion for {converted}, which isn't public in calls.txt")
+            continue
+        if top in internal_calls:
+            found.append(f"{where}: public, but calls.txt says internal")
+            continue
+        if top not in allowed:
+            found.append(f"{where}: public, but not agreed")
+            continue
+        if top == "SatkeepPhoneKey" and len(path) > 1 and path[1] not in PHONE_KEY_CALLS:
+            found.append(f"{where}: not one of SatkeepPhoneKey's agreed calls")
+        if (top == "PhoneKeyPublicKeys" and len(path) == 2 and symbol.get("kind", {}).get("identifier") == "swift.property"
+                and path[1] not in PUBLIC_KEYS_FIELDS):
+            found.append(f"{where}: PhoneKeyPublicKeys has only {sorted(PUBLIC_KEYS_FIELDS)}")
+        what = carries(symbol, types)
+        if what:
+            found.append(f"{where}: public, and takes or gives {what}: {declaration(symbol)}")
+    for name in sorted(PACKAGE | {"SatkeepPhoneKey"}):
+        if name not in seen:
+            found.append(f"{name}: agreed, but not in the symbol graph")
+    calls_seen = {s["pathComponents"][1] for s in public if s.get("pathComponents", [None])[0] == "SatkeepPhoneKey" and len(s["pathComponents"]) > 1}
+    for call in sorted(PHONE_KEY_CALLS - calls_seen):
+        found.append(f"SatkeepPhoneKey.{call}: agreed, but not in the symbol graph")
+    found += source_problems(sources)
+    return found
+
+
+def source_problems(sources):
+    found = []
+    names = [pathlib.PurePath(name).name for name, _ in sources]
+    if "PhoneKeyParts.swift" not in names or "satkeep_mobile.swift" not in names:
+        return [f"the sources are missing or incomplete: {names}"]
+    for name, text in sources:
+        generated = pathlib.PurePath(name).name == "satkeep_mobile.swift"
+        code = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+        for match in re.finditer(r"(SecureEnclave\s*\.\s*)?P256\s*\.\s*(KeyAgreement|Signing)\s*\.\s*PrivateKey\b", code):
+            if not match[1]:
+                found.append(f"{name}: names a P-256 private key in software, which only the tests may")
+        if "@_spi" in code:
+            found.append(f"{name}: @_spi hides something public from the check")
+        for match in re.finditer(r"\b(?:public|open)\s+(?:[\w()]+\s+)*?(?:func|var|let|struct|enum|class|protocol|typealias|case)\s+_", code):
+            found.append(f"{name}: a public name starting with _: {match[0]}")
+        for match in re.finditer(r"@_documentation\([^)]*\)\s*(?:#endif\s*)?([^\n{(:<]*)", code):
+            if not generated or not HIDDEN_BY_UNIFFI.match(match[1].replace("@Sendable ", "").strip()):
+                found.append(f"{name}: @_documentation hides {match[1].strip() or 'something'} from the check")
+    return found
+
+
+# --- Made-up symbol graphs, each breaking one rule ---------------------------
+
+
+def fragment(kind, spelling):
+    return {"kind": kind, "spelling": spelling}
+
+
+def symbol(path, *fragments, access="public", generics=None):
+    result = {"pathComponents": path, "accessLevel": access, "names": {"title": path[-1]},
+              "declarationFragments": list(fragments)}
+    if generics:
+        result["swiftGenerics"] = {"parameters": [{"name": "T"}]}
+    return result
+
+
+def number(before, spelling, after=""):
+    return fragment("text", before), fragment("typeIdentifier", spelling), fragment("text", after)
+
+
+SELF_CALLS = [
+    "func libraryInfo() -> LibraryInfo",
+    "internal func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo",
+    "struct LibraryInfo { version: String, commit: String }",
+    "internal struct PhoneKeyInfo { fingerprint: String, savingsKey: String }",
+]
+
+
+def good_graph():
+    text = lambda name: symbol([name])  # noqa: E731
+    symbols = [text(name) for name in sorted(PACKAGE)]
+    symbols += [symbol(["SatkeepPhoneKey", call], fragment("typeIdentifier", "PhoneKeyState")) for call in PHONE_KEY_CALLS]
+    symbols += [symbol(["PhoneKeyPublicKeys", "savingsKey"], fragment("typeIdentifier", "String"))]
+    symbols += [symbol(["LibraryInfo", "version"], fragment("typeIdentifier", "String")), text("libraryInfo()")]
+    symbols += [symbol(["SavingsRulesCheck", "addressesMatched"], *number("let addressesMatched: ", "Int"))]
+    symbols += [symbol(["SavingsRulesCheck", "Refused", "heirDelay"], *number("let heirDelay: ", "UInt16", "?"))]
+    symbols += [dict(symbol(["SavingsRulesCheck", "Refused"]), kind={"identifier": "swift.struct"})]
+    symbols += [symbol(["SavingsRulesCheck", "refusals"], fragment("text", "["), fragment("typeIdentifier", "Refused"), fragment("text", "]"))]
+    symbols += [symbol(["PhoneKeyState", "hashValue"], *number("var hashValue: ", "Int", " { get }"))]
+    symbols += [symbol(["FfiConverterTypeLibraryInfo", "read(from:)"], fragment("typeIdentifier", "Data"))]
+    symbols += [symbol(["FfiConverterTypeLibraryInfo_lift(_:)"], fragment("typeIdentifier", "RustBuffer"))]
+    symbols += [symbol(["StoredPhoneKey", "locked"], fragment("typeIdentifier", "Data"), access="internal")]
+    symbols += [text("uniffiEnsureSatkeepMobileInitialized()")] * 4
+    return {"symbols": symbols}
+
+
+def broken(*added, remove=None):
+    graph = good_graph()
+    if remove:
+        graph["symbols"] = [s for s in graph["symbols"] if s["pathComponents"] != remove]
+    graph["symbols"] += list(added)
+    return [graph]
+
+
+SELF_TESTS = {
+    "a public Rust phone key call": broken(symbol(["checkPhoneKey(locked:unlock0:unlock1:unlock2:unlock3:expected:)"])),
+    "a call that takes a 64-bit number": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], fragment("typeIdentifier", "UInt64"))),
+    "a list of 64-bit numbers": broken(symbol(["PhoneKeyOutcome", "parts"], fragment("text", "["), fragment("typeIdentifier", "UInt64"), fragment("text", "]"))),
+    "a count nobody agreed": broken(symbol(["SavingsRulesCheck", "seconds"], *number("let seconds: ", "Int"))),
+    "an agreed count as a wider number": broken(symbol(["SavingsRulesCheck", "addressesMatched"], *number("let addressesMatched: ", "UInt64"))),
+    "an agreed count as a list": broken(symbol(["SavingsRulesCheck", "addressesMatched"], *number("let addressesMatched: [", "Int", "]"))),
+    "a hash that isn't Swift's": broken(symbol(["PhoneKeyState", "hashValue"], *number("var hashValue: [", "Int", "] { get }"))),
+    "a 64-bit number by its C name": broken(symbol(["PhoneKeyOutcome", "part"], fragment("typeIdentifier", "CUnsignedLongLong"))),
+    "a number as an object": broken(symbol(["PhoneKeyOutcome", "part"], fragment("typeIdentifier", "NSNumber"))),
+    "a type nobody has heard of": broken(symbol(["PhoneKeyOutcome", "part"], fragment("typeIdentifier", "Mystery"))),
+    "UniFFI's conversion for an internal type": broken(symbol(["FfiConverterTypePhoneKeyInfo_lift(_:)"])),
+    "a public type nobody agreed": broken(symbol(["SoftwareChip"])),
+    "an extension of Data": broken(symbol(["Data", "unlock"], fragment("typeIdentifier", "Data"))),
+    "public keys with a Data field": broken(symbol(["PhoneKeyPublicKeys", "unlock"], fragment("typeIdentifier", "Data"))),
+    "a [UInt8] result": broken(symbol(["SatkeepPhoneKey", "state()"], fragment("text", "["), fragment("typeIdentifier", "UInt8"), fragment("text", "]"))),
+    "a shared secret": broken(symbol(["PhoneKeyOutcome", "secret"], fragment("typeIdentifier", "SharedSecret"))),
+    "an Any": broken(symbol(["UnlockOutcome", "detail"], fragment("keyword", "Any"))),
+    "a generic call": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], generics=True)),
+    "an extra call": broken(symbol(["SatkeepPhoneKey", "unlockForever()"])),
+    "a third public keys field": broken(dict(symbol(["PhoneKeyPublicKeys", "note"], fragment("typeIdentifier", "String")),
+                                             kind={"identifier": "swift.property"})),
+    "an agreed call missing": broken(remove=["SatkeepPhoneKey", "publicKeys()"]),
+    "an empty graph": [{"symbols": []}],
+}
+GENERATED = ("Generated/satkeep_mobile.swift", """
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLibraryInfo: FfiConverterRustBuffer {
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ value: FfiType) throws -> SwiftType {
+""")
+REAL = [("PhoneKey/PhoneKeyParts.swift", "try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: d)"), GENERATED]
+SOURCE_TESTS = {
+    "a software key": "let key = P256.KeyAgreement.PrivateKey()",
+    "a software key, written out": "let key = CryptoKit.P256.KeyAgreement.PrivateKey()",
+    "a software key, by its type": "let key: P256.Signing.PrivateKey = .init()",
+    "an @_spi call": "@_spi(Bridge) public static func z() -> Data { z }",
+    "a public _ call": "public static func _z() -> Data { z }",
+    "a hidden public call": "@_documentation(visibility: private)\npublic func z() -> Data { z }",
+}
+
+
+def self_test():
+    failed = []
+    if problems([good_graph()], SELF_CALLS, REAL):
+        failed.append(f"the good graph fails: {problems([good_graph()], SELF_CALLS, REAL)}")
+    for name, graphs in SELF_TESTS.items():
+        if not problems(graphs, SELF_CALLS, REAL):
+            failed.append(f"passes with {name}")
+    for name, text in SOURCE_TESTS.items():
+        if not problems([good_graph()], SELF_CALLS, REAL + [("PhoneKey/Extra.swift", text)]):
+            failed.append(f"passes with {name}")
+    if not problems([good_graph()], SELF_CALLS, REAL[:1]):
+        failed.append("passes with the generated Swift missing")
+    return failed
+
+
+def main():
+    failed = self_test()
+    if failed:
+        for line in failed:
+            print(f"::error::check-phone-key.py's own check {line}")
+        return 1
+    print(f"check-phone-key.py: its own {len(SELF_TESTS) + len(SOURCE_TESTS) + 2} checks pass")
+
+    graph_dir, sources_dir = map(pathlib.Path, sys.argv[1:3])
+    files = sorted(graph_dir.glob("SatkeepMobile.symbols.json")) + sorted(graph_dir.glob("SatkeepMobile@*.symbols.json"))
+    graphs = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    calls = pathlib.Path(__file__).with_name("calls.txt").read_text(encoding="utf-8").splitlines()
+    sources = [(str(path), path.read_text(encoding="utf-8")) for path in sorted(sources_dir.rglob("*.swift"))]
+    found = problems(graphs, calls, sources)
+    if found:
+        print("::error::something public could carry Z, or a software key is outside the tests")
+        for line in found:
+            print(f"  {line}")
+        return 1
+    count = sum(1 for g in graphs for s in g.get("symbols", []) if s.get("accessLevel") in ("public", "open"))
+    print(f"{graph_dir}: {count} public symbols, none can carry Z; no software key in {len(sources)} sources")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,15 +1,15 @@
 func libraryInfo() -> LibraryInfo
-func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo
-func lockedKeyHeader(locked: Data) throws -> LockedKeyHeader
-func sealNewPhoneKey(chipKey: Data) throws -> NewPhoneKey
+internal func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo
+internal func lockedKeyHeader(locked: Data) throws -> LockedKeyHeader
+internal func sealNewPhoneKey(chipKey: Data) throws -> NewPhoneKey
 func savingsAddresses(phone: String, device: String, helper: String, heir: String?, heirDelay: UInt16?) throws -> SavingsAddresses
 struct LibraryInfo { version: String, commit: String }
-struct LockedKeyHeader { chipKey: Data, oneTimeKey: Data }
-struct NewPhoneKey { locked: Data, info: PhoneKeyInfo }
-struct PhoneKeyInfo { fingerprint: String, savingsKey: String }
+internal struct LockedKeyHeader { chipKey: Data, oneTimeKey: Data }
+internal struct NewPhoneKey { locked: Data, info: PhoneKeyInfo }
+internal struct PhoneKeyInfo { fingerprint: String, savingsKey: String }
 struct SavingsAddresses { descriptor: String, receive: [String], change: [String] }
 enum Refusal { KeyNotReadable(key: SavingsKey), KeyShape(key: SavingsKey), MainnetKey(key: SavingsKey), SameKey(first: SavingsKey, second: SavingsKey), HeirAndDelayMismatch, HeirDelayZero, HeirDelayTooShort, Other }
-enum PhoneKeyRefusal { ChipKeyNotReadable, RandomFailed, LockedKeyNotReadable, LockedKeyVersion, DidNotOpen, KeyDoesNotMatch, Other }
+internal enum PhoneKeyRefusal { ChipKeyNotReadable, RandomFailed, LockedKeyNotReadable, LockedKeyVersion, DidNotOpen, KeyDoesNotMatch, Other }
 enum SavingsKey { phone, device, helper, heir }
 symbol uniffi_satkeep_mobile_fn_func_check_phone_key
 symbol uniffi_satkeep_mobile_fn_func_library_info
