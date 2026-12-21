@@ -23,3 +23,133 @@ overflow-checks = true
 # Leaves out what no call reaches.
 lto = true
 codegen-units = 1
+
+# Every RustCrypto crate in the library, plus subtle, is built with Cargo's
+# release defaults, as its authors build and test it: no overflow checks or
+# debug assertions. crypto-bigint's README says its constant-time code assumes
+# exactly that, and subtle is "intended to be used in release mode"; p256,
+# primefield and the rest do their arithmetic on secrets in their own code and
+# in macros they expand, which take their own crate's setting. Our crates and
+# everything else keep overflow checks. The list is RELEASE_DEFAULTS in
+# crates/satkeep-mobile/check-phone-profile.py, which build.sh runs: it fails
+# if a crate's real settings differ, or a RustCrypto crate isn't listed
+# (crates/satkeep-mobile/README.md, "Overflow checks and constant time").
+[profile.phone.package.aead]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.base16ct]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.block-buffer]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.chacha20]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.chacha20poly1305]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.cipher]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.cmov]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.const-oid]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.cpubits]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.cpufeatures]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.crypto-bigint]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.crypto-common]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.ctutils]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.der]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.digest]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.elliptic-curve]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.hkdf]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.hmac]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.hybrid-array]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.inout]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.p256]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.poly1305]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.primefield]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.primeorder]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.sec1]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.sha2]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.subtle]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.universal-hash]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.wnaf]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.zeroize]
+overflow-checks = false
+debug-assertions = false

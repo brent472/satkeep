@@ -34,9 +34,25 @@ export SATKEEP_COMMIT
 target_dir=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 library() { echo "$target_dir/$1/phone/libsatkeep_mobile.a"; }
 
+# The settings each crate was really compiled with, from the rustc commands
+# cargo prints (-v): the RustCrypto crates and subtle with Cargo's release
+# defaults, our crates and every other with overflow checks (README.md,
+# "Overflow checks and constant time"). Each target's phone build starts from
+# clean, so every crate's command is in the log. (`cargo clean --profile phone
+# --target` leaves that folder's crates in place.)
+build_log=$(mktemp)
+metadata=$(mktemp)
+trap 'rm -f "$build_log" "$metadata"' EXIT
+cargo metadata --locked --format-version 1 >"$metadata"
 for target in "$phone" "$simulator" "$mac"; do
-  cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked
+  rm -rf "${target_dir:?}/$target/phone"
+  # Without colour, so the log reads the same whatever CARGO_TERM_COLOR says.
+  if ! cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked -v --color never >>"$build_log" 2>&1; then
+    tail -n 60 "$build_log" >&2
+    exit 1
+  fi
 done
+./check-phone-profile.py "$metadata" "$phone" "$simulator" "$mac" <"$build_log"
 
 package=swift/Sources/SatkeepMobile
 rm -rf swift/build "$package/Generated" "$package/Resources"
