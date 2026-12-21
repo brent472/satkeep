@@ -1,0 +1,114 @@
+# GitHub's code scanning (CodeQL) for the whole repo: Rust, Python, the
+# workflows themselves, and the Swift package in crates/satkeep-mobile/swift.
+# Why it's our own workflow, and the settings it needs: docs/code-scanning.md.
+#
+# Swift can't be scanned by GitHub's automatic setup: the package uses a
+# library that build.sh makes first, so GitHub's own build stops at "does not
+# contain a binary artifact". Here the library is built, then the scan watches
+# the package compile for a real iPhone.
+#
+# It runs our code and every crate's build script, prints nothing secret (the
+# tests make their own throwaway keys and nothing here runs them), and can
+# only read the repo and write scan results.
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays, so new queries find old code even in a quiet week.
+    - cron: "17 6 * * 1"
+
+# Each job asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing to build: CodeQL reads these from the source.
+  source:
+    name: Scan ${{ matrix.language }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: rust
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+
+  swift:
+    name: Scan swift
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+      # Before the scan starts, so only the package's own compile is watched.
+      # The same script as CI's Mac job: the library, the Swift that calls it,
+      # and the reference file.
+      - name: Build the library and put the package together
+        run: crates/satkeep-mobile/build.sh
+      - name: Which Swift (CodeQL reads Swift 5.4 to 6.3)
+        run: xcrun swift --version
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-extended
+      # What goes into the app: the package for a real iPhone, one
+      # architecture, in a fresh folder so every file is compiled while the
+      # scan watches. No signing: nothing here is installed anywhere.
+      - name: Compile the package for a real iPhone
+        working-directory: crates/satkeep-mobile/swift
+        run: |
+          xcodebuild build -scheme SatkeepMobile -destination generic/platform=iOS \
+            -derivedDataPath "$RUNNER_TEMP/derived" ARCH=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO -quiet
+      - id: analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:swift
+          upload: never
+          output: ${{ runner.temp }}/codeql-results
+      # A scan that saw no Swift would pass with no alerts. This fails unless
+      # every Swift file the app gets, the generated one included, was read.
+      - name: Every Swift file in the package was scanned
+        env:
+          DATABASES: ${{ steps.analyze.outputs.db-locations }}
+        run: |
+          database=$(python3 -c 'import json, os; d = json.loads(os.environ["DATABASES"])["swift"]; print(d if isinstance(d, str) else d[0])')
+          .github/scripts/check_swift_scanned.py "$database" crates/satkeep-mobile/swift/Sources
+      # Only after the check: results from a scan that missed files would
+      # mark that file's alerts as fixed.
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
+          category: /language:swift

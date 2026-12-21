@@ -47,6 +47,8 @@ crates/satkeep-mobile/test-swift.sh
 
 None of them publishes anything.
 
+CodeQL scans the package's Swift too, on every pull request, after building the library the same way: [`docs/code-scanning.md`](../../docs/code-scanning.md).
+
 ## Publishing it
 
 [`publish-mobile.yml`](../../.github/workflows/publish-mobile.yml) publishes the `.tar.gz` as a GitHub release, with its SHA-256 and GitHub's signed record of which commit and workflow made it. The app repo pins that SHA-256.
