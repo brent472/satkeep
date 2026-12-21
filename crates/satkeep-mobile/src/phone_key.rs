@@ -11,7 +11,7 @@
 
 use chacha20poly1305::aead::common::getrandom::SysRng;
 use chacha20poly1305::aead::rand_core::TryCryptoRng;
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{Aead, Generate, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hkdf::Hkdf;
 use p256::elliptic_curve::sec1::ToSec1Point;
@@ -153,8 +153,7 @@ pub fn seal_new_with<R: TryCryptoRng + ?Sized>(
     let mut entropy = Zeroizing::new([0u8; ENTROPY_LEN]);
     random.try_fill_bytes(entropy.as_mut()).map_err(|_| LockError::RandomFailed)?;
     let one_time = one_time_key(random)?;
-    let mut nonce = [0u8; NONCE_LEN];
-    random.try_fill_bytes(&mut nonce).map_err(|_| LockError::RandomFailed)?;
+    let nonce = <[u8; NONCE_LEN]>::try_generate_from_rng(random).map_err(|_| LockError::RandomFailed)?;
     Ok(seal(&entropy, &chip, &one_time, &nonce))
 }
 

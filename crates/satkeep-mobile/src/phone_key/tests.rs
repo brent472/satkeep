@@ -32,6 +32,10 @@ impl Chip {
     }
 }
 
+fn fresh_nonce() -> [u8; NONCE_LEN] {
+    <[u8; NONCE_LEN]>::generate()
+}
+
 fn fresh_key() -> p256::SecretKey {
     one_time_key(&mut SysRng).unwrap()
 }
@@ -158,8 +162,8 @@ fn the_same_words_locked_twice_share_no_one_time_key_or_nonce() {
     let chip = Chip::new();
     let entropy = [7u8; ENTROPY_LEN];
     let public = chip.0.public_key();
-    let (first, keys) = seal(&entropy, &public, &fresh_key(), &[1; NONCE_LEN]);
-    let (second, again) = seal(&entropy, &public, &fresh_key(), &[2; NONCE_LEN]);
+    let (first, keys) = seal(&entropy, &public, &fresh_key(), &fresh_nonce());
+    let (second, again) = seal(&entropy, &public, &fresh_key(), &fresh_nonce());
     assert_eq!(keys, again);
     assert_ne!(read(&first).unwrap().one_time_key, read(&second).unwrap().one_time_key);
     assert_eq!(check(&second, &chip.unlock(&second), &keys), Ok(keys));
@@ -239,7 +243,7 @@ fn a_label_that_isnt_its_own_words_is_refused() {
     let chip = Chip::new();
     let (_, other) = new_key(&chip);
     let entropy = Zeroizing::new([9u8; ENTROPY_LEN]);
-    let (locked, ours) = seal(&entropy, &chip.0.public_key(), &fresh_key(), &[3; NONCE_LEN]);
+    let (locked, ours) = seal(&entropy, &chip.0.public_key(), &fresh_key(), &fresh_nonce());
     let header = read(&locked).unwrap();
     let mut forged = header.aad[..FIXED_HEADER_LEN - 1 - FINGERPRINT_LEN].to_vec();
     forged.extend_from_slice(&unhex_fingerprint(&other.fingerprint));
@@ -367,7 +371,7 @@ fn a_random_source_that_fails_makes_nothing() {
 fn the_locked_key_holds_neither_the_bytes_nor_the_words() {
     let chip = Chip::new();
     let entropy = [0x5au8; ENTROPY_LEN];
-    let (locked, keys) = seal(&entropy, &chip.0.public_key(), &fresh_key(), &[0; NONCE_LEN]);
+    let (locked, keys) = seal(&entropy, &chip.0.public_key(), &fresh_key(), &fresh_nonce());
     assert!(!locked.windows(ENTROPY_LEN).any(|w| w == entropy), "the 16 bytes are in the locked key");
     assert!(!contains_recovery_phrase(&String::from_utf8_lossy(&locked)));
     assert!(!contains_recovery_phrase(&format!("{keys:?}")));

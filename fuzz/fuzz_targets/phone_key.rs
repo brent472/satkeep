@@ -76,12 +76,9 @@ fuzz_target!(|data: &[u8]| {
     };
     let _ = locked_key_header(locked.clone());
     let edited = locked != fixture.new.locked;
-    match check_phone_key(locked, unlock, fixture.new.info.clone()) {
-        // assert!, not assert_eq!: a failure must not print a key.
-        Ok(keys) => {
-            assert!(keys == fixture.new.info, "opened to other keys");
-            assert!(!edited, "an edited locked key opened");
-        }
-        Err(_) => {}
+    // assert!, not assert_eq!: a failure must not print a key.
+    if let Ok(keys) = check_phone_key(locked, unlock, fixture.new.info.clone()) {
+        assert!(keys == fixture.new.info, "opened to other keys");
+        assert!(!edited, "an edited locked key opened");
     }
 });
