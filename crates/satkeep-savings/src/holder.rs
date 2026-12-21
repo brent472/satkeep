@@ -48,6 +48,14 @@ impl HolderKey {
         Self::from_phrase(phrase)
     }
 
+    /// The key whose 12 words are these 16 bytes (BIP39's entropy). For the
+    /// phone key in `satkeep-mobile`, which takes its bytes from the phone's
+    /// own random source and keeps only them, locked.
+    pub fn from_entropy(entropy: &[u8; 16]) -> Self {
+        let phrase = Mnemonic::from_entropy(entropy).expect("16 bytes make a 12-word phrase");
+        Self::from_phrase(phrase)
+    }
+
     /// Reads a phrase written by [`HolderKey::to_secret_string`]: 12 English
     /// BIP39 words with a valid checksum. The error never repeats the input.
     pub fn from_secret_str(s: &str) -> Result<Self, Error> {
@@ -194,6 +202,16 @@ mod tests {
         let ours = Xpub::from_priv(&secp, &key.master.derive_priv(&secp, &path).unwrap());
         assert_eq!(ours, expected, "the phrase gives BIP86's published account key");
         assert!(key.public_key(0).to_string().starts_with("[73c5da0a/87'/1'/0']tpub"));
+    }
+
+    #[test]
+    fn sixteen_bytes_give_the_same_key_as_their_12_words() {
+        // BIP39's first vector: 16 zero bytes are "abandon … about".
+        let from_bytes = HolderKey::from_entropy(&[0u8; 16]);
+        let from_words = HolderKey::from_secret_str(VECTOR).unwrap();
+        assert_eq!(from_bytes.public_key(0), from_words.public_key(0));
+        assert!(from_bytes.to_secret_string() == VECTOR);
+        assert_ne!(HolderKey::from_entropy(&[1u8; 16]).public_key(0), from_words.public_key(0));
     }
 
     #[test]
