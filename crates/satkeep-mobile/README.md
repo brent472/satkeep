@@ -35,6 +35,26 @@ The list is agreed in the app's design note before any code. A new call is added
 
 A missing or unreadable file is an error, never a pass. The package holds a copy of the file, which has public keys only.
 
+### `SatkeepPhoneKey`
+
+The phone key, for the app: made on this phone, locked to its secure chip, and opened only after Face ID or the passcode. The design is the app's note (private for now); the lock is [`docs/phone-key-lock.md`](../../docs/phone-key-lock.md).
+
+| Call | What it does |
+| --- | --- |
+| `state()` | `none`, `unchecked`, `ready` or `unusable`, from what's stored. Asks for nothing |
+| `create(reason:)` | Makes the phone key, locks it to a new chip key, and checks it with one Face ID or passcode. For `unchecked`, checks the same key again; if that can't pass, starts again with a new one. Refuses if a key exists |
+| `unlockSatkeep(reason:)` | Face ID or the passcode. Doesn't open the key |
+| `publicKeys()` | The checked fingerprint and Savings public key. Only when `ready` |
+| `faceIdStatus()` | Whether the phone can ask for Face ID, or only the passcode, or neither. Asks for nothing. **Not in the note's list yet:** see the pull request |
+| `forgetForTest()` | Deletes the phone key and the chip's key. The app's bridge offers it only in the test app |
+
+- **The words the phone shows are the app's,** from Section 19, passed in as `reason`. The package has no wording of its own.
+- **`Z` exists in one function,** read from CryptoKit's shared secret, handed to `checkPhoneKey` in the same scope, then overwritten. It's never stored, logged or returned.
+- **Only the package can call the phone key's Rust calls.** UniFFI makes everything public; `internal-phone-key.py` makes those three calls and their types internal when `build.sh` generates the Swift, and fails if it can't find each one. `calls.txt` lists them as `internal`.
+- **Each use gets its own approval:** a new LocalAuthentication context with no reuse, approved first, then given to a new handle on the chip's key for that one use, and thrown away.
+- **Two Keychain items,** this phone only, while unlocked, never synced: the phone key item (the locked key, the public keys it was made with and, once checked, the checked ones, written whole) and the chip's reference to its key.
+- The chip, the Keychain and Face ID are each behind a small interface. The tests put stand-ins in their place, including a P-256 key in software for the chip; that's only in the test target.
+
 ## Building it
 
 Needs a Mac with Xcode and Rust. CI does it on every pull request:
@@ -117,7 +137,9 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 | `tests/phone_key.rs` | The three calls as Swift calls them, with a software chip key: the header gives the chip's key, the check gives back the keys, which `savings_addresses` takes. Each refusal is a fixed name. Nothing a call returns holds `Z` or the words |
 | `fuzz/fuzz_targets/phone_key.rs` | Reading a locked key from storage never panics, and nothing opens unless it gives exactly the keys made at the start. Run for 60 seconds on every pull request |
 | `.github/scripts/test_check_publish.py` | Publishing is refused for a tag that's another version, on a branch, or on a commit from inside a pull request, and when the approval is missing or isn't Brent's alone |
-| `swift/Tests` | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
+| `swift/Tests/SatkeepMobileTests/PhoneKeyTests.swift` | With the real library and stand-ins for the chip, the Keychain and Face ID: a new key is checked with one approval, showing the app's words, and its keys go straight into `savingsAddresses`. Every row of the note's table: a cancel leaves it `unchecked` and the next create checks the same key; a chip key with no phone key is replaced; a second key is refused; no passcode makes nothing; a key locked to another chip key, a chip that lost its key, or a stored item that doesn't add up is `unusable`, and nothing is deleted; a whole locked key made for other words never becomes ready. Each use gets its own approval, never Unlock Satkeep's. Neither what's stored nor the public keys hold `Z`. CryptoKit, sharing no code with Rust, makes the published vectors' `Z`, lock key and sealed bytes exactly, and its answer opens the published key |
+| `check-phone-key.py`, run by `test-swift.sh` | On the built package's symbol graph: everything public is agreed, and nothing public takes or gives bytes, a key, a shared secret, `Any` or a generic, so nothing the bridge can see can carry `Z`. The phone key's Rust calls aren't public. No source outside the tests makes a P-256 key in software. It first checks itself on 14 made-up cases, each breaking one rule, and fails if any passes |
+| `swift/Tests` (the rest) | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
 
 ## Dependencies
 

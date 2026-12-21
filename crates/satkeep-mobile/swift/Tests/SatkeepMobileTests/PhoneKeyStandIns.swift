@@ -1,0 +1,114 @@
+import CryptoKit
+import Foundation
+import LocalAuthentication
+
+@testable import SatkeepMobile
+
+// Stand-ins for the phone, for the tests only. The simulator and the Mac
+// runner have no secure chip, so a P-256 key in software takes its place.
+// check-phone-key.py fails the tests if one of these appears outside the
+// tests.
+
+/// The secure chip, in software. Keeps every context it was asked with, and,
+/// like the real one, refuses one that wasn't approved or was thrown away.
+final class SoftwareChip: Chip {
+    private(set) var keys: [Data: P256.KeyAgreement.PrivateKey] = [:]
+    private(set) var contexts: [LAContext] = []
+    /// What the next `agree` throws, like a chip that refuses.
+    var nextError: Error?
+
+    func makeKey() throws -> Data {
+        let reference = Data(UUID().uuidString.utf8)
+        keys[reference] = P256.KeyAgreement.PrivateKey()
+        return reference
+    }
+
+    func publicKey(_ reference: Data) -> P256.KeyAgreement.PublicKey? {
+        keys[reference]?.publicKey
+    }
+
+    func agree(_ reference: Data, with oneTimeKey: P256.KeyAgreement.PublicKey, context: LAContext) throws
+        -> SharedSecret
+    {
+        contexts.append(context)
+        if let error = nextError {
+            nextError = nil
+            throw error
+        }
+        guard let context = context as? TestContext, context.approved, !context.invalidated else {
+            throw PhoneKeyOutcome.failed
+        }
+        guard let key = keys[reference] else { throw PhoneKeyOutcome.failed }
+        return try key.sharedSecretFromKeyAgreement(with: oneTimeKey)
+    }
+
+    /// Like a chip that no longer has its keys.
+    func loseKeys() {
+        keys = [:]
+    }
+
+    /// What the chip would answer for `locked`, for tests that look for it.
+    func answer(for locked: Data, reference: Data) throws -> Data {
+        let header = try lockedKeyHeader(locked: locked)
+        let oneTimeKey = try P256.KeyAgreement.PublicKey(compressedRepresentation: header.oneTimeKey)
+        return try keys[reference]!.sharedSecretFromKeyAgreement(with: oneTimeKey).withUnsafeBytes { Data($0) }
+    }
+}
+
+/// The Keychain, in memory. Counts writes.
+final class MemoryStore: PhoneKeyStore {
+    var items: [StoredItem: Data] = [:]
+    private(set) var writes = 0
+
+    func read(_ item: StoredItem) throws -> Data? {
+        items[item]
+    }
+
+    func write(_ item: StoredItem, _ data: Data) throws {
+        writes += 1
+        items[item] = data
+    }
+
+    func delete(_ item: StoredItem) throws {
+        items[item] = nil
+    }
+}
+
+/// A context that remembers whether it was approved, and thrown away.
+final class TestContext: LAContext {
+    fileprivate(set) var approved = false
+    private(set) var invalidated = false
+
+    override func invalidate() {
+        invalidated = true
+        super.invalidate()
+    }
+}
+
+/// Face ID and the passcode. Keeps every context it made.
+final class TestApprovals: Approvals {
+    var status: FaceIdStatus = .available
+    /// What the next approval throws, like a cancelled Face ID.
+    var nextError: Error?
+    private(set) var contexts: [TestContext] = []
+
+    func newContext(reason: String) -> LAContext {
+        let context = TestContext()
+        context.localizedReason = reason
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        contexts.append(context)
+        return context
+    }
+
+    func faceIdStatus() -> FaceIdStatus {
+        status
+    }
+
+    func approve(_ context: LAContext) async throws {
+        if let error = nextError {
+            nextError = nil
+            throw error
+        }
+        (context as! TestContext).approved = true
+    }
+}
