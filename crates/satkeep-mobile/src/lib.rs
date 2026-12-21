@@ -256,16 +256,23 @@ pub fn locked_key_header(locked: Vec<u8>) -> Result<LockedKeyHeader, PhoneKeyRef
     })
 }
 
-/// Opens `locked` with `unlock`, the chip's answer `Z` (32 bytes), and
-/// returns its public keys only if they're exactly `expected`. Opens
-/// nothing for Swift: the key is wiped before this returns.
+/// Opens `locked` with the chip's answer `Z`, and returns its public keys
+/// only if they're exactly `expected`. Opens nothing for Swift: the key is
+/// wiped before this returns.
+///
+/// `Z`'s 32 bytes come as four numbers, big-endian and in order (`unlock_0`
+/// is bytes 0 to 7), because numbers cross from Swift without a buffer. As
+/// bytes, UniFFI would leave two copies of `Z` in memory, unwiped.
 #[uniffi::export]
 pub fn check_phone_key(
     locked: Vec<u8>,
-    unlock: Vec<u8>,
+    unlock_0: u64,
+    unlock_1: u64,
+    unlock_2: u64,
+    unlock_3: u64,
     expected: PhoneKeyInfo,
 ) -> Result<PhoneKeyInfo, PhoneKeyRefusal> {
-    let unlock = zeroize::Zeroizing::new(unlock);
+    let unlock = phone_key::unlock_bytes(unlock_0, unlock_1, unlock_2, unlock_3);
     let expected = phone_key::PublicKeys {
         fingerprint: expected.fingerprint,
         savings_key: expected.savings_key,

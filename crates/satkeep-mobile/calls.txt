@@ -1,5 +1,5 @@
 func libraryInfo() -> LibraryInfo
-func checkPhoneKey(locked: Data, unlock: Data, expected: PhoneKeyInfo) throws -> PhoneKeyInfo
+func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo
 func lockedKeyHeader(locked: Data) throws -> LockedKeyHeader
 func sealNewPhoneKey(chipKey: Data) throws -> NewPhoneKey
 func savingsAddresses(phone: String, device: String, helper: String, heir: String?, heirDelay: UInt16?) throws -> SavingsAddresses

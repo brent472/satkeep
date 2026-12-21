@@ -24,11 +24,11 @@ impl Chip {
 
     /// What the chip gives after Face ID: the x-coordinate of its key times
     /// `E`.
-    fn unlock(&self, locked: &[u8]) -> Zeroizing<Vec<u8>> {
+    fn unlock(&self, locked: &[u8]) -> Zeroizing<[u8; UNLOCK_LEN]> {
         let header = read(locked).unwrap();
         let e = p256::PublicKey::from_sec1_bytes(&header.one_time_key).unwrap();
         let shared = p256::ecdh::diffie_hellman(self.0.to_nonzero_scalar(), e.as_affine());
-        Zeroizing::new(shared.raw_secret_bytes().to_vec())
+        Zeroizing::new((*shared.raw_secret_bytes()).into())
     }
 }
 
@@ -180,17 +180,20 @@ fn another_chips_answer_does_not_open_it() {
     let header = read(&locked).unwrap();
     let e = p256::PublicKey::from_sec1_bytes(&header.one_time_key).unwrap();
     let wrong = p256::ecdh::diffie_hellman(other.0.to_nonzero_scalar(), e.as_affine());
-    assert_eq!(check(&locked, wrong.raw_secret_bytes().as_slice(), &keys), Err(LockError::DidNotOpen));
+    assert_eq!(check(&locked, &(*wrong.raw_secret_bytes()).into(), &keys), Err(LockError::DidNotOpen));
     assert_eq!(check(&locked, &other.unlock(&other_locked), &keys), Err(LockError::DidNotOpen));
 }
 
 #[test]
-fn an_unlock_of_the_wrong_length_or_all_zeros_does_not_open_it() {
+fn an_answer_of_all_zeros_or_with_one_changed_bit_does_not_open_it() {
     let chip = Chip::new();
     let (locked, keys) = new_key(&chip);
     let right = chip.unlock(&locked);
-    for unlock in [&right[..31], &[right.as_slice(), &[0]].concat(), &[], &[0u8; 32]] {
-        assert_eq!(check(&locked, unlock, &keys), Err(LockError::DidNotOpen));
+    assert_eq!(check(&locked, &unlock_bytes(0, 0, 0, 0), &keys), Err(LockError::DidNotOpen));
+    for i in 0..UNLOCK_LEN {
+        let mut wrong = right.clone();
+        wrong[i] ^= 1;
+        assert_eq!(check(&locked, &wrong, &keys), Err(LockError::DidNotOpen), "byte {i}");
     }
 }
 
@@ -250,8 +253,8 @@ fn a_label_that_isnt_its_own_words_is_refused() {
     forged.push(other.savings_key.len() as u8);
     forged.extend_from_slice(other.savings_key.as_bytes());
     let one_time_key = header.one_time_key;
-    let shared = Zeroizing::new(chip.unlock(&locked).to_vec());
-    let key = lock_key(&shared, &one_time_key, &header.chip_key);
+    let shared = chip.unlock(&locked);
+    let key = lock_key(shared.as_slice(), &one_time_key, &header.chip_key);
     let sealed =
         cipher(&key).encrypt(&Nonce::from([4; NONCE_LEN]), Payload { msg: entropy.as_slice(), aad: &forged }).unwrap();
     forged.extend_from_slice(&[4; NONCE_LEN]);
@@ -266,16 +269,12 @@ fn another_version_is_refused_by_name() {
     for version in [0u8, 2, 255] {
         locked[4] = version;
         assert!(matches!(read(&locked), Err(LockError::LockedKeyVersion)));
-        assert_eq!(check(&locked, &chip.unlock_any(), &keys), Err(LockError::LockedKeyVersion));
+        assert_eq!(check(&locked, &UNLOCK_ANY, &keys), Err(LockError::LockedKeyVersion));
     }
 }
 
-impl Chip {
-    /// Any 32 bytes: for refusals that come before the unlock is used.
-    fn unlock_any(&self) -> Vec<u8> {
-        vec![0x55; UNLOCK_LEN]
-    }
-}
+/// Any 32 bytes: for refusals that come before the unlock is used.
+const UNLOCK_ANY: [u8; UNLOCK_LEN] = [0x55; UNLOCK_LEN];
 
 #[test]
 fn locked_keys_of_the_wrong_shape_are_refused() {
@@ -306,7 +305,7 @@ fn locked_keys_of_the_wrong_shape_are_refused() {
     }
     for case in cases {
         assert!(matches!(read(&case), Err(LockError::LockedKeyNotReadable)), "{} bytes read", case.len());
-        assert_eq!(check(&case, &chip.unlock_any(), &keys), Err(LockError::LockedKeyNotReadable));
+        assert_eq!(check(&case, &UNLOCK_ANY, &keys), Err(LockError::LockedKeyNotReadable));
     }
 }
 
@@ -393,6 +392,13 @@ fn vector(spec: &str, name: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
 }
 
+/// The four numbers `Z` crosses as, from the block's four lines.
+fn vector_numbers(spec: &str) -> [u64; 4] {
+    let lines: Vec<u64> =
+        vector_text(spec, "unlock-numbers").lines().map(|line| u64::from_str_radix(line, 16).unwrap()).collect();
+    lines.try_into().unwrap()
+}
+
 fn vector_text(spec: &str, name: &str) -> String {
     let marker = format!("<!-- vector: {name} -->");
     let after = &spec[spec.find(&marker).unwrap_or_else(|| panic!("no vector {name}")) + marker.len()..];
@@ -438,4 +444,33 @@ fn the_published_vectors_are_made_and_opened_exactly() {
     assert_eq!(keys.fingerprint, vector_text(spec, "fingerprint"));
     assert_eq!(keys.savings_key, vector_text(spec, "savings-key"));
     assert_eq!(check(&vector(spec, "locked-key"), &chip.unlock(&locked), &keys), Ok(keys));
+}
+
+#[test]
+fn the_vectors_four_numbers_open_it_only_big_endian_and_in_order() {
+    let spec = &spec();
+    let locked = vector(spec, "locked-key");
+    let keys =
+        PublicKeys { fingerprint: vector_text(spec, "fingerprint"), savings_key: vector_text(spec, "savings-key") };
+    let [a, b, c, d] = vector_numbers(spec);
+    let right = unlock_bytes(a, b, c, d);
+    assert!(right.to_vec() == vector(spec, "unlock"), "the four numbers aren't Z");
+    assert_eq!(check(&locked, &right, &keys), Ok(keys.clone()));
+
+    // Little-endian numbers, the numbers back to front, and both at once,
+    // which is Z's 32 bytes reversed.
+    let swapped = [a, b, c, d].map(u64::swap_bytes);
+    for [a, b, c, d] in [swapped, [d, c, b, a], [swapped[3], swapped[2], swapped[1], swapped[0]]] {
+        assert_eq!(check(&locked, &unlock_bytes(a, b, c, d), &keys), Err(LockError::DidNotOpen));
+    }
+    // Any two numbers in each other's place.
+    let numbers = [a, b, c, d];
+    for i in 0..4 {
+        for j in i + 1..4 {
+            let mut wrong = numbers;
+            wrong.swap(i, j);
+            let wrong = unlock_bytes(wrong[0], wrong[1], wrong[2], wrong[3]);
+            assert_eq!(check(&locked, &wrong, &keys), Err(LockError::DidNotOpen), "numbers {i} and {j} swapped");
+        }
+    }
 }

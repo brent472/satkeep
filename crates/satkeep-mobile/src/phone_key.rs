@@ -205,11 +205,22 @@ pub fn seal(
     (out, keys)
 }
 
+/// The chip's answer `Z` from the four numbers Swift passes it as:
+/// big-endian, in order, so `unlock_0` is bytes 0 to 7. Built straight into
+/// a buffer that's wiped when it's dropped.
+pub fn unlock_bytes(unlock_0: u64, unlock_1: u64, unlock_2: u64, unlock_3: u64) -> Zeroizing<[u8; UNLOCK_LEN]> {
+    let mut unlock = Zeroizing::new([0u8; UNLOCK_LEN]);
+    unlock[0..8].copy_from_slice(&unlock_0.to_be_bytes());
+    unlock[8..16].copy_from_slice(&unlock_1.to_be_bytes());
+    unlock[16..24].copy_from_slice(&unlock_2.to_be_bytes());
+    unlock[24..32].copy_from_slice(&unlock_3.to_be_bytes());
+    unlock
+}
+
 /// Opens `locked` with the chip's answer `unlock` and returns its public
 /// keys, only if they're exactly `expected` and its own label.
-pub fn check(locked: &[u8], unlock: &[u8], expected: &PublicKeys) -> Result<PublicKeys, LockError> {
+pub fn check(locked: &[u8], unlock: &[u8; UNLOCK_LEN], expected: &PublicKeys) -> Result<PublicKeys, LockError> {
     let header = read(locked)?;
-    let unlock: &[u8; UNLOCK_LEN] = unlock.try_into().map_err(|_| LockError::DidNotOpen)?;
     let lock_key = lock_key(unlock, &header.one_time_key, &header.chip_key);
     let opened = Zeroizing::new(
         cipher(&lock_key)

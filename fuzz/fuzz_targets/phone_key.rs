@@ -16,7 +16,7 @@ use satkeep_mobile::{NewPhoneKey, check_phone_key, locked_key_header, seal_new_p
 
 struct Fixture {
     new: NewPhoneKey,
-    unlock: Vec<u8>,
+    unlock: [u64; 4],
 }
 
 thread_local! {
@@ -27,7 +27,9 @@ thread_local! {
         let new = seal_new_phone_key(public).expect("a new phone key");
         let header = locked_key_header(new.locked.clone()).expect("its header");
         let e = p256::PublicKey::from_sec1_bytes(&header.one_time_key).expect("E");
-        let unlock = p256::ecdh::diffie_hellman(chip.to_nonzero_scalar(), e.as_affine()).raw_secret_bytes().to_vec();
+        let z: [u8; 32] = (*p256::ecdh::diffie_hellman(chip.to_nonzero_scalar(), e.as_affine()).raw_secret_bytes()).into();
+        let number = |at: usize| u64::from_be_bytes(z[at..at + 8].try_into().expect("8 bytes"));
+        let unlock = [number(0), number(8), number(16), number(24)];
         Fixture { new, unlock }
     }));
 }
@@ -69,15 +71,11 @@ fuzz_target!(|data: &[u8]| {
             Err(_) => return,
         },
     };
-    let unlock = if choice == 2 {
-        u.bytes(32).map(<[u8]>::to_vec).unwrap_or_default()
-    } else {
-        fixture.unlock.clone()
-    };
+    let [a, b, c, d] = if choice == 2 { u.arbitrary::<[u64; 4]>().unwrap_or_default() } else { fixture.unlock };
     let _ = locked_key_header(locked.clone());
     let edited = locked != fixture.new.locked;
     // assert!, not assert_eq!: a failure must not print a key.
-    if let Ok(keys) = check_phone_key(locked, unlock, fixture.new.info.clone()) {
+    if let Ok(keys) = check_phone_key(locked, a, b, c, d, fixture.new.info.clone()) {
         assert!(keys == fixture.new.info, "opened to other keys");
         assert!(!edited, "an edited locked key opened");
     }
