@@ -20,8 +20,9 @@ The rule (README.md, "Overflow checks and constant time"):
 It fails if a crate breaks the rule, if a RustCrypto crate is compiled that
 isn't on the list, if a crate on the list or one of ours wasn't compiled for a
 TARGET (its settings can't be checked, or the list is out of date), or if a
-compiled file belongs to no package it knows. Before reading LOG, it runs itself
-on made-up logs, each breaking one rule, and fails if any of them passes.
+compiled file belongs to no package it knows. Colour codes in LOG are ignored.
+Before reading LOG, it runs itself on made-up logs, each breaking one rule, and
+fails if any of them passes.
 """
 
 import json
@@ -95,9 +96,13 @@ def packages(metadata):
     return sorted(out, key=lambda p: -len(p[0]))
 
 
+# Terminal colour codes, which cargo adds when CARGO_TERM_COLOR=always.
+COLOUR = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
 def compiled(log):
     """(crate, source file, target, settings) for each crate cargo ran rustc for."""
-    for line in log.splitlines():
+    for line in COLOUR.sub("", log).splitlines():
         if "Running `" not in line or "--crate-name" not in line:
             continue
         command = line.split("Running `", 1)[1].rsplit("`", 1)[0]
@@ -218,6 +223,11 @@ def log_with(target="aarch64-apple-ios", extra=(), **changes):
     return "\n".join(lines)
 
 
+def coloured(log):
+    """As cargo prints it with CARGO_TERM_COLOR=always."""
+    return re.sub(r"^(\s*)(Running|Compiling)", "\\1\x1b[1m\x1b[32m\\2\x1b[0m", log, flags=re.M)
+
+
 IOS = ["aarch64-apple-ios"]
 BOTH = ["aarch64-apple-ios", "aarch64-apple-ios-sim"]
 NEW_RUSTCRYPTO = made_up_package("blake9", "https://github.com/RustCrypto/hashes")
@@ -228,6 +238,9 @@ SELF_TESTS = [
     # (what it shows, log, metadata, targets, should it pass)
     ("the agreed settings pass", log_with(), made_up_metadata(), IOS, True),
     ("every target is checked", log_with() + "\n" + log_with(BOTH[1]), made_up_metadata(), BOTH, True),
+    ("a log in colour passes", coloured(log_with()), made_up_metadata(), IOS, True),
+    ("a log in colour is still read: crypto-bigint with overflow checks",
+     coloured(log_with(crypto_bigint="-C overflow-checks=on")), made_up_metadata(), IOS, False),
     ("Windows paths match, whatever their case and slashes",
      log_with(extra=[("winpkg", "-C overflow-checks=on", "c:/reg/winpkg-1.0.0/src/lib.rs")]), made_up_metadata([WINDOWS]), IOS, True),
     ("crypto-bigint with overflow checks", log_with(crypto_bigint="-C overflow-checks=on"), made_up_metadata(), IOS, False),

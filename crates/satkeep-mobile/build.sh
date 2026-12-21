@@ -46,7 +46,8 @@ trap 'rm -f "$build_log" "$metadata"' EXIT
 cargo metadata --locked --format-version 1 >"$metadata"
 for target in "$phone" "$simulator" "$mac"; do
   rm -rf "${target_dir:?}/$target/phone"
-  if ! cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked -v >>"$build_log" 2>&1; then
+  # Without colour, so the log reads the same whatever CARGO_TERM_COLOR says.
+  if ! cargo rustc -p satkeep-mobile --lib --crate-type staticlib --profile phone --target "$target" --locked -v --color never >>"$build_log" 2>&1; then
     tail -n 60 "$build_log" >&2
     exit 1
   fi
