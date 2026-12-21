@@ -23,8 +23,13 @@ final class SoftwareChip: Chip {
         return reference
     }
 
+    /// Whether the chip answers the next questions for a public key, in order;
+    /// after that it always does.
+    var nextAnswers: [Bool] = []
+
     func publicKey(_ reference: Data) -> P256.KeyAgreement.PublicKey? {
-        keys[reference]?.publicKey
+        guard nextAnswers.isEmpty || nextAnswers.removeFirst() else { return nil }
+        return keys[reference]?.publicKey
     }
 
     func agree(_ reference: Data, with oneTimeKey: P256.KeyAgreement.PublicKey, context: LAContext) throws
@@ -72,15 +77,34 @@ final class MemoryStore: PhoneKeyStore {
 
     func read(_ item: StoredItem) throws -> Data? {
         if let error = readErrors[item] { throw error }
-        return items[item]
+        let data = items[item]
+        afterNextRead?()
+        afterNextRead = nil
+        return data
     }
+
+    /// Runs once, straight after the next read, like something else that
+    /// changes the items at that moment.
+    var afterNextRead: (() -> Void)?
+    /// Runs once, straight before the next replacement.
+    var beforeNextReplace: (() -> Void)?
+    /// What deleting each item throws.
+    var deleteErrors: [StoredItem: Error] = [:]
 
     func write(_ item: StoredItem, _ data: Data) throws {
         writes += 1
         items[item] = data
     }
 
+    func replace(_ item: StoredItem, _ data: Data) throws {
+        beforeNextReplace?()
+        beforeNextReplace = nil
+        guard items[item] != nil else { throw KeychainError(status: errSecItemNotFound) }
+        try write(item, data)
+    }
+
     func delete(_ item: StoredItem) throws {
+        if let error = deleteErrors[item] { throw error }
         items[item] = nil
     }
 }

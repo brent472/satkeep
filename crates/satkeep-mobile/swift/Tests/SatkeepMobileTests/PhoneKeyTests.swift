@@ -74,6 +74,17 @@ final class PhoneKeyTests: XCTestCase {
         XCTAssertEqual(after, keys)
     }
 
+    /// An unchecked key whose locked key was swapped for one made for other
+    /// words, so its check refuses it after the chip answers.
+    private func storeAKeyItsCheckRefuses() async throws {
+        approvals.nextError = LAError(.userCancel)
+        await expectOutcome(.cancelled) { _ = try await self.engine.create(reason: "r") }
+        var unchecked = try item()
+        let reference = try XCTUnwrap(store.items[.chipKey])
+        unchecked.locked = try sealNewPhoneKey(chipKey: XCTUnwrap(chip.publicKey(reference)).x963Representation).locked
+        try store.write(.phoneKey, unchecked.encoded())
+    }
+
     // MARK: Allowed
 
     func testCreateMakesACheckedKeyWithOneApproval() async throws {
@@ -233,13 +244,7 @@ final class PhoneKeyTests: XCTestCase {
     }
 
     func testARefusalWhileThePhoneIsLockedDeletesNothing() async throws {
-        // An unchecked key that its check will refuse, as in the test below.
-        approvals.nextError = LAError(.userCancel)
-        await expectOutcome(.cancelled) { _ = try await self.engine.create(reason: "r") }
-        var unchecked = try item()
-        let reference = try XCTUnwrap(store.items[.chipKey])
-        unchecked.locked = try sealNewPhoneKey(chipKey: XCTUnwrap(chip.publicKey(reference)).x963Representation).locked
-        try store.write(.phoneKey, unchecked.encoded())
+        try await storeAKeyItsCheckRefuses()
         let before = store.items
 
         // The phone locks while Face ID is asked.
@@ -252,6 +257,46 @@ final class PhoneKeyTests: XCTestCase {
         XCTAssertEqual(store.items, before)
         store.available = true
         await expectState(.unchecked)
+    }
+
+    func testAChipThatFailsOnceDeletesNothing() async throws {
+        approvals.nextError = LAError(.userCancel)
+        await expectOutcome(.cancelled) { _ = try await self.engine.create(reason: "r") }
+        let made = try item().made
+        let before = store.items
+        // It answers when the state is read, then not at the check.
+        chip.nextAnswers = [true, false]
+        await expectOutcome(.failed) { _ = try await self.engine.create(reason: "r") }
+        XCTAssertTrue(chip.nextAnswers.isEmpty)
+        XCTAssertEqual(store.items, before)
+        let keys = try await engine.create(reason: "r")
+        XCTAssertEqual(keys, PhoneKeyPublicKeys(made), "the same key, checked")
+    }
+
+    func testAStateReadWhileTheItemsChangeIsNotUnusable() async throws {
+        _ = try await engine.create(reason: "r")
+        let ready = store.items
+        // Another chip key, or none, comes between the two reads.
+        let otherChipKey = try chip.makeKey()
+        for change: [StoredItem: Data] in [[:], [.chipKey: otherChipKey]] {
+            store.items = ready
+            store.afterNextRead = { self.store.items = change }
+            await expectState(.cantTell)
+            await expectState(.none)
+        }
+    }
+
+    func testAFailedDeleteDeletesNothing() async throws {
+        try await storeAKeyItsCheckRefuses()
+        let before = store.items
+        store.deleteErrors = [.phoneKey: KeychainError(status: errSecInteractionNotAllowed)]
+        await expectOutcome(.failed) { _ = try await self.engine.create(reason: "r") }
+        XCTAssertThrowsError(try engine.forget())
+        XCTAssertEqual(store.items, before)
+        await expectState(.unchecked)
+        store.deleteErrors = [:]
+        _ = try await engine.create(reason: "r")
+        await expectState(.ready)
     }
 
     func testOnlyItemNotFoundReadsAsNothingStored() throws {
@@ -309,10 +354,18 @@ final class PhoneKeyTests: XCTestCase {
         approvals.holdApprovals = true
         let first = Task { try await self.engine.create(reason: "r") }
         await approvals.waitForAnApproval()
-        engine.forget()
+        try engine.forget()
         approvals.releaseApprovals()
         await expectOutcome(.failed) { _ = try await first.value }
         XCTAssertNil(store.items[.phoneKey])
+        await expectState(.none)
+    }
+
+    func testAKeyForgottenAtTheLastStepIsntPutBack() async throws {
+        store.beforeNextReplace = { self.store.items = [:] }
+        await expectOutcome(.failed) { _ = try await self.engine.create(reason: "r") }
+        XCTAssertNil(store.beforeNextReplace)
+        XCTAssertTrue(store.items.isEmpty)
         await expectState(.none)
     }
 
@@ -330,7 +383,7 @@ final class PhoneKeyTests: XCTestCase {
             (LAError(.systemCancel), .cancelled), (LAError(.userFallback), .cancelled),
             (LAError(.passcodeNotSet), .noPasscode), (LAError(.authenticationFailed), .failed),
             (LAError(.biometryLockout), .failed), (KeychainError(status: errSecIO), .failed),
-            (CheckFailed.refused, .failed), (PhoneKeyOutcome.alreadyHasOne, .alreadyHasOne),
+            (CheckFailed.refused, .failed), (CheckFailed.notThisChips, .failed), (PhoneKeyOutcome.alreadyHasOne, .alreadyHasOne),
         ]
         for (error, expected) in cases {
             XCTAssertEqual(PhoneKeyEngine.outcome(of: error), expected, "\(error)")
@@ -339,7 +392,7 @@ final class PhoneKeyTests: XCTestCase {
 
     func testForgetDeletesBothItems() async throws {
         _ = try await engine.create(reason: "r")
-        engine.forget()
+        try engine.forget()
         XCTAssertTrue(store.items.isEmpty)
         await expectState(.none)
     }
@@ -349,14 +402,22 @@ final class PhoneKeyTests: XCTestCase {
         let reference = try XCTUnwrap(store.items[.chipKey])
         let answer = try chip.answer(for: item().locked, reference: reference)
         let hex = answer.map { String(format: "%02x", $0) }.joined()
+        // Z as text, whole and as each of its four numbers.
+        var texts = [answer.base64EncodedString(), hex]
+        for part in 0..<4 {
+            let digits = String(hex.dropFirst(part * 16).prefix(16))
+            texts += try [digits, String(XCTUnwrap(UInt64(digits, radix: 16)))]
+        }
+        XCTAssertEqual(texts.count, 10)
         for (_, data) in store.items {
             XCTAssertNil(data.range(of: answer), "Z is in a stored item")
-            XCTAssertNil(data.range(of: Data(answer.base64EncodedString().utf8)), "Z is in a stored item")
-            XCTAssertNil(data.range(of: Data(hex.utf8)), "Z is in a stored item")
+            for text in texts {
+                XCTAssertNil(data.range(of: Data(text.utf8)), "Z is in a stored item")
+            }
         }
         let keys = try await engine.publicKeys()
         for text in [keys.fingerprint, keys.savingsKey] {
-            XCTAssertFalse(text.contains(hex) || text.contains(answer.base64EncodedString()), "Z is in the public keys")
+            XCTAssertFalse(texts.contains { text.contains($0) }, "Z is in the public keys")
         }
     }
 

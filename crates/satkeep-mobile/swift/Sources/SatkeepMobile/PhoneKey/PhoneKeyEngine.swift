@@ -53,7 +53,15 @@ final class PhoneKeyEngine {
         }
         guard let phoneKey else { return Found(state: .none) }
         guard let chipKey, let item = StoredPhoneKey.decode(phoneKey), opens(item, reference: chipKey) else {
-            return Found(state: .unusable)
+            // The two reads aren't one: a `create` that starts again, or a
+            // `forget`, can come between them. So it's `unusable` only if
+            // both items are still what was read.
+            do {
+                let same = try store.read(.phoneKey) == phoneKey && store.read(.chipKey) == chipKey
+                return Found(state: same ? .unusable : .cantTell)
+            } catch {
+                return Found(state: .cantTell)
+            }
         }
         return Found(state: item.checked == nil ? .unchecked : .ready, item: item)
     }
@@ -114,9 +122,9 @@ final class PhoneKeyEngine {
             guard let item = found.item else { throw PhoneKeyOutcome.failed }
             do {
                 return try await check(item, reason: reason)
-            } catch CheckFailed.refused {
+            } catch let refusal as CheckFailed {
                 // Nothing was shown or received with it, so start again.
-                try await forgetRefused()
+                try await forgetRefused(refusal)
                 return try await makeAndCheck(reason: reason)
             } catch {
                 throw Self.outcome(of: error)
@@ -141,8 +149,8 @@ final class PhoneKeyEngine {
             let item = StoredPhoneKey(locked: new.locked, made: .init(new.info), checked: nil)
             try store.write(.phoneKey, item.encoded())
             return try await check(item, reason: reason)
-        } catch CheckFailed.refused {
-            try await forgetRefused()
+        } catch let refusal as CheckFailed {
+            try await forgetRefused(refusal)
             throw PhoneKeyOutcome.failed
         } catch let outcome as PhoneKeyOutcome {
             throw outcome
@@ -151,12 +159,18 @@ final class PhoneKeyEngine {
         }
     }
 
-    /// Deletes a key that was refused at its check, unless the phone has locked
-    /// or its Keychain can't be read: the refusal may be only that. The key
-    /// then stays unchecked, and the next `create` checks it again.
-    private func forgetRefused() async throws {
-        guard await state() != .cantTell else { throw PhoneKeyOutcome.failed }
-        forget()
+    /// Deletes an unchecked key that its check refused, only if a new look
+    /// agrees. If the chip gave no answer, the look must say the key can't be
+    /// opened: the chip may have failed just once. If the phone has locked, or
+    /// its Keychain can't be read, the refusal may be only that. Otherwise, or
+    /// if deleting fails, this is `failed`, and the next `create` checks the
+    /// same key again.
+    private func forgetRefused(_ refusal: CheckFailed) async throws {
+        switch (await state(), refusal) {
+        case (.unusable, _), (.unchecked, .refused): break
+        default: throw PhoneKeyOutcome.failed
+        }
+        do { try forget() } catch { throw PhoneKeyOutcome.failed }
     }
 
     /// Step 5: opens the key with Face ID or the passcode, and checks it gives
@@ -164,7 +178,7 @@ final class PhoneKeyEngine {
     /// checked, in the same item, in one write.
     private func check(_ item: StoredPhoneKey, reason: String) async throws -> PhoneKeyPublicKeys {
         guard let reference = try store.read(.chipKey), let chipKey = chip.publicKey(reference) else {
-            throw CheckFailed.refused
+            throw CheckFailed.notThisChips
         }
         let header: LockedKeyHeader
         let oneTimeKey: P256.KeyAgreement.PublicKey
@@ -172,10 +186,10 @@ final class PhoneKeyEngine {
             header = try lockedKeyHeader(locked: item.locked)
             oneTimeKey = try P256.KeyAgreement.PublicKey(compressedRepresentation: header.oneTimeKey)
         } catch {
-            throw CheckFailed.refused
+            throw CheckFailed.notThisChips
         }
         // Before asking for Face ID: is the key locked to this chip at all?
-        guard header.chipKey == chipKey.compressedRepresentation else { throw CheckFailed.refused }
+        guard header.chipKey == chipKey.compressedRepresentation else { throw CheckFailed.notThisChips }
         let expected = PhoneKeyInfo(fingerprint: item.made.fingerprint, savingsKey: item.made.savingsKey)
         let checked = try await withChipAnswer(reference: reference, oneTimeKey: oneTimeKey, reason: reason) {
             try checkPhoneKey(
@@ -192,7 +206,8 @@ final class PhoneKeyEngine {
         else { throw PhoneKeyOutcome.failed }
         var ready = item
         ready.checked = .init(checked)
-        try store.write(.phoneKey, ready.encoded())
+        // Only in the item's place: a key forgotten just now isn't put back.
+        try store.replace(.phoneKey, ready.encoded())
         return PhoneKeyPublicKeys(checked)
     }
 
@@ -260,10 +275,12 @@ final class PhoneKeyEngine {
     // MARK: Forgetting it
 
     /// Deletes both items. A chip key made with CryptoKit is kept only as the
-    /// reference in its item, so this deletes it too.
-    func forget() {
-        try? store.delete(.phoneKey)
-        try? store.delete(.chipKey)
+    /// reference in its item, so this deletes it too. The phone key goes
+    /// first, and if that fails nothing is deleted: a phone key left without
+    /// its chip key could never be opened or replaced.
+    func forget() throws {
+        try store.delete(.phoneKey)
+        try store.delete(.chipKey)
     }
 
     // MARK: Errors
@@ -282,9 +299,13 @@ final class PhoneKeyEngine {
     }
 }
 
-/// The key opened, but isn't the one it's meant to be, or isn't locked to
-/// this chip. A setup can start again; a ready key can't.
+/// Why a check couldn't pass. A setup can start again; a ready key can't.
 enum CheckFailed: Error {
+    /// Before the chip was asked: the locked key can't be read, or isn't
+    /// locked to the chip key this phone has, as far as could be told.
+    case notThisChips
+    /// The chip answered, and the key didn't open, or isn't the one it's meant
+    /// to be.
     case refused
 }
 

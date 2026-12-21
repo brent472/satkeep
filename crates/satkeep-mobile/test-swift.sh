@@ -13,7 +13,7 @@ package=$(cd "${1:-$here/swift}" && pwd)
 cd "$here"
 
 # How many tests swift/Tests has. Change it when you add or remove one.
-tests=38
+tests=42
 
 results=$(mktemp -d)
 trap 'rm -rf "$results"' EXIT

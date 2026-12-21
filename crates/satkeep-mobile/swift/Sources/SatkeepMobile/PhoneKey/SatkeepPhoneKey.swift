@@ -6,8 +6,10 @@ import Foundation
 ///
 /// Nothing here gives out anything secret. The 12 words stay in Rust. The
 /// chip's answer `Z`, which opens the key, lives only inside this part of the
-/// package, for one call to Rust: no public type or call can carry it, and
-/// `check-phone-key.py` fails the tests if one could.
+/// package, for one call to Rust. `check-phone-key.py` fails the tests if
+/// anything public takes or gives bytes, a number that isn't agreed, or any
+/// type but the agreed ones. Text could carry it, so the tests also look for it
+/// in everything stored and returned.
 ///
 /// The words the phone shows are the app's, from Section 19 of the brief:
 /// every call that asks for Face ID takes them as `reason`.
@@ -45,7 +47,7 @@ public enum SatkeepPhoneKey {
     /// app repo's bridge offers it only there. On a phone with signet coins
     /// on this key, they'd be lost.
     public static func forgetForTest() {
-        PhoneKeyEngine.real.forget()
+        try? PhoneKeyEngine.real.forget()
     }
 }
 

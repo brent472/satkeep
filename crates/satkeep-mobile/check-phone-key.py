@@ -12,10 +12,11 @@ package; SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
   calls.txt, UniFFI's conversions for those, and PACKAGE below. Anything else
   public fails, including the phone key's Rust calls, which
   internal-phone-key.py made internal.
-- Nothing public, except UniFFI's conversions for the agreed types, takes or
-  gives a type that holds bytes (BYTES below), or anything at all (Any, a
-  generic), or a number, because Z crosses to Rust as four of them. The few
-  numbers that are agreed are named in AGREED_NUMBERS.
+- Everything public, except UniFFI's conversions for the agreed types, takes
+  and gives only the agreed types, text and yes/no (TYPES below). So bytes, a
+  key, a shared secret and anything at all (Any, a generic) fail. So does a
+  number, because Z crosses to Rust as four of them: the few that are agreed
+  are in AGREED_NUMBERS, each with its whole declaration.
 - No source outside the tests makes a P-256 key in software: no
   P256.KeyAgreement or P256.Signing PrivateKey but SecureEnclave's.
 - Nothing public hides from the symbol graph: no `@_spi`, no public name
@@ -58,29 +59,19 @@ PUBLIC_KEYS_FIELDS = {"fingerprint", "savingsKey"}
 # What UniFFI hides from documentation: its conversions, and their members.
 HIDDEN_BY_UNIFFI = re.compile(r"(?:\w+ )*(?:struct|func|enum|protocol) (?:FfiConverter\w*|lift|lower|read|write)\b")
 
-# Types that hold bytes, or hold a key or a secret.
-BYTES = {
-    "Data", "NSData", "NSMutableData", "UInt8", "Int8", "CChar", "Array",
-    "ContiguousBytes", "DataProtocol", "MutableDataProtocol",
-    "UnsafeRawBufferPointer", "UnsafeMutableRawBufferPointer", "UnsafeRawPointer", "UnsafeMutableRawPointer",
-    "UnsafePointer", "UnsafeMutablePointer", "UnsafeBufferPointer", "UnsafeMutableBufferPointer", "OpaquePointer",
-    "SharedSecret", "SymmetricKey", "SecureBytes", "PrivateKey", "SecKey", "SecAccessControl", "LAContext",
-    "RustBuffer", "ForeignBytes", "AnyObject", "AnyHashable", "NSObject",
-}
-# Z crosses to Rust as four 64-bit numbers, so no public number is allowed but
-# these: two counts from step 2's check, a delay in blocks, and the hash Swift
-# makes for every Hashable type.
-NUMBERS = {
-    "Int", "UInt", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128",
-    "Float", "Double", "Float16", "Float80", "CGFloat", "Decimal", "UUID", "Date", "TimeInterval",
-}
+# What public declarations may use beside the agreed types. Hasher and Self are
+# in what Swift makes for every Hashable and Equatable type.
+TYPES = {"String", "Bool", "Self", "Hasher", "Error"}
+# The public numbers, each only as this whole declaration: two counts from step
+# 2's check, a delay in blocks, and the hash Swift makes for Hashable types.
 AGREED_NUMBERS = {
-    ("SavingsRulesCheck", "descriptorsMatched"): "Int",
-    ("SavingsRulesCheck", "addressesMatched"): "Int",
-    ("savingsAddresses",): "UInt16",
+    ("SavingsRulesCheck", "descriptorsMatched"): "let descriptorsMatched: Int",
+    ("SavingsRulesCheck", "addressesMatched"): "let addressesMatched: Int",
+    ("SavingsRulesCheck", "Refused", "heirDelay"): "let heirDelay: UInt16?",
+    ("savingsAddresses",): "func savingsAddresses(phone: String, device: String, helper: String, heir: String?, "
+                           "heirDelay: UInt16?) throws -> SavingsAddresses",
 }
-# `[String]` and `[UInt8]` are written as text around a type, so the element
-# type is what's checked. Array is there for `Array<UInt8>` written out.
+HASH_VALUE = "var hashValue: Int { get }"
 
 
 def agreed_types(calls):
@@ -100,29 +91,34 @@ def conversion_of(name):
     return match[1] if match else None
 
 
-def agreed_number(path):
-    """The one kind of number the public name at `path` may have, or None."""
-    names = tuple(part.split("(")[0] for part in path)
+def declaration(symbol):
+    text = "".join(fragment.get("spelling", "") for fragment in symbol.get("declarationFragments", []))
+    return " ".join(text.split())
+
+
+def agreed_number(symbol):
+    """Whether this is one of the agreed numbers, declared exactly as agreed."""
+    names = tuple(part.split("(")[0] for part in symbol.get("pathComponents", []))
     if len(names) == 2 and names[1] == "hashValue":
-        return "Int"
-    return AGREED_NUMBERS.get(names)
+        return declaration(symbol) == HASH_VALUE
+    return names in AGREED_NUMBERS and declaration(symbol) == AGREED_NUMBERS[names]
 
 
-def carries(symbol):
-    """What in the declaration could carry bytes, or None."""
-    fragments = symbol.get("declarationFragments", [])
-    agreed = agreed_number(symbol.get("pathComponents", []))
-    for index, fragment in enumerate(fragments):
+def carries(symbol, types):
+    """What in the declaration isn't one of `types`, or None."""
+    if symbol.get("swiftGenerics", {}).get("parameters"):
+        return "a generic parameter"
+    if agreed_number(symbol):
+        return None
+    for fragment in symbol.get("declarationFragments", []):
         kind, spelling = fragment.get("kind"), fragment.get("spelling", "")
         if kind == "typeIdentifier":
-            if spelling in BYTES or (spelling in NUMBERS and spelling != agreed):
+            if spelling not in types:
                 return spelling
         elif kind == "keyword" and spelling in ("Any", "some", "any"):
             return spelling
         elif kind == "genericParameter":
             return f"generic {spelling}"
-    if symbol.get("swiftGenerics", {}).get("parameters"):
-        return "a generic parameter"
     return None
 
 
@@ -134,6 +130,12 @@ def problems(graphs, calls, sources):
     public = [s for s in symbols if s.get("accessLevel") in ("public", "open")]
     if len(public) < 20:
         return [f"only {len(public)} public symbols: the symbol graph is missing or empty"]
+    # The agreed types, and the types inside them: their own members are
+    # checked here too.
+    types = TYPES | public_calls | PACKAGE
+    types |= {s["pathComponents"][-1] for s in public if len(s.get("pathComponents", [])) > 1
+              and s.get("kind", {}).get("identifier") in ("swift.struct", "swift.enum", "swift.class")
+              and s["pathComponents"][0] in public_calls | PACKAGE}
     seen = set()
     for symbol in public:
         path = symbol.get("pathComponents", [])
@@ -157,9 +159,9 @@ def problems(graphs, calls, sources):
         if (top == "PhoneKeyPublicKeys" and len(path) == 2 and symbol.get("kind", {}).get("identifier") == "swift.property"
                 and path[1] not in PUBLIC_KEYS_FIELDS):
             found.append(f"{where}: PhoneKeyPublicKeys has only {sorted(PUBLIC_KEYS_FIELDS)}")
-        what = carries(symbol)
+        what = carries(symbol, types)
         if what:
-            found.append(f"{where}: public, and takes or gives {what}")
+            found.append(f"{where}: public, and takes or gives {what}: {declaration(symbol)}")
     for name in sorted(PACKAGE | {"SatkeepPhoneKey"}):
         if name not in seen:
             found.append(f"{name}: agreed, but not in the symbol graph")
@@ -206,6 +208,10 @@ def symbol(path, *fragments, access="public", generics=None):
     return result
 
 
+def number(before, spelling, after=""):
+    return fragment("text", before), fragment("typeIdentifier", spelling), fragment("text", after)
+
+
 SELF_CALLS = [
     "func libraryInfo() -> LibraryInfo",
     "internal func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo",
@@ -220,8 +226,11 @@ def good_graph():
     symbols += [symbol(["SatkeepPhoneKey", call], fragment("typeIdentifier", "PhoneKeyState")) for call in PHONE_KEY_CALLS]
     symbols += [symbol(["PhoneKeyPublicKeys", "savingsKey"], fragment("typeIdentifier", "String"))]
     symbols += [symbol(["LibraryInfo", "version"], fragment("typeIdentifier", "String")), text("libraryInfo()")]
-    symbols += [symbol(["SavingsRulesCheck", "addressesMatched"], fragment("typeIdentifier", "Int"))]
-    symbols += [symbol(["PhoneKeyState", "hashValue"], fragment("typeIdentifier", "Int"))]
+    symbols += [symbol(["SavingsRulesCheck", "addressesMatched"], *number("let addressesMatched: ", "Int"))]
+    symbols += [symbol(["SavingsRulesCheck", "Refused", "heirDelay"], *number("let heirDelay: ", "UInt16", "?"))]
+    symbols += [dict(symbol(["SavingsRulesCheck", "Refused"]), kind={"identifier": "swift.struct"})]
+    symbols += [symbol(["SavingsRulesCheck", "refusals"], fragment("text", "["), fragment("typeIdentifier", "Refused"), fragment("text", "]"))]
+    symbols += [symbol(["PhoneKeyState", "hashValue"], *number("var hashValue: ", "Int", " { get }"))]
     symbols += [symbol(["FfiConverterTypeLibraryInfo", "read(from:)"], fragment("typeIdentifier", "Data"))]
     symbols += [symbol(["FfiConverterTypeLibraryInfo_lift(_:)"], fragment("typeIdentifier", "RustBuffer"))]
     symbols += [symbol(["StoredPhoneKey", "locked"], fragment("typeIdentifier", "Data"), access="internal")]
@@ -241,8 +250,13 @@ SELF_TESTS = {
     "a public Rust phone key call": broken(symbol(["checkPhoneKey(locked:unlock0:unlock1:unlock2:unlock3:expected:)"])),
     "a call that takes a 64-bit number": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], fragment("typeIdentifier", "UInt64"))),
     "a list of 64-bit numbers": broken(symbol(["PhoneKeyOutcome", "parts"], fragment("text", "["), fragment("typeIdentifier", "UInt64"), fragment("text", "]"))),
-    "a count nobody agreed": broken(symbol(["SavingsRulesCheck", "seconds"], fragment("typeIdentifier", "Int"))),
-    "an agreed count as a wider number": broken(symbol(["SavingsRulesCheck", "addressesMatched"], fragment("typeIdentifier", "UInt64"))),
+    "a count nobody agreed": broken(symbol(["SavingsRulesCheck", "seconds"], *number("let seconds: ", "Int"))),
+    "an agreed count as a wider number": broken(symbol(["SavingsRulesCheck", "addressesMatched"], *number("let addressesMatched: ", "UInt64"))),
+    "an agreed count as a list": broken(symbol(["SavingsRulesCheck", "addressesMatched"], *number("let addressesMatched: [", "Int", "]"))),
+    "a hash that isn't Swift's": broken(symbol(["PhoneKeyState", "hashValue"], *number("var hashValue: [", "Int", "] { get }"))),
+    "a 64-bit number by its C name": broken(symbol(["PhoneKeyOutcome", "part"], fragment("typeIdentifier", "CUnsignedLongLong"))),
+    "a number as an object": broken(symbol(["PhoneKeyOutcome", "part"], fragment("typeIdentifier", "NSNumber"))),
+    "a type nobody has heard of": broken(symbol(["PhoneKeyOutcome", "part"], fragment("typeIdentifier", "Mystery"))),
     "UniFFI's conversion for an internal type": broken(symbol(["FfiConverterTypePhoneKeyInfo_lift(_:)"])),
     "a public type nobody agreed": broken(symbol(["SoftwareChip"])),
     "an extension of Data": broken(symbol(["Data", "unlock"], fragment("typeIdentifier", "Data"))),

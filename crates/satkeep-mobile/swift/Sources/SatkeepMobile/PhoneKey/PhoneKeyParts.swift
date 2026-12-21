@@ -20,7 +20,7 @@ protocol Chip {
     /// it, which is useless on any other phone.
     func makeKey() throws -> Data
     /// The public key for a stored reference. Asks for nothing. Nil if the chip
-    /// can't use the reference any more.
+    /// can't use the reference, for whatever reason.
     func publicKey(_ reference: Data) -> P256.KeyAgreement.PublicKey?
     /// The chip's key times `oneTimeKey`, using `context`, which was just
     /// approved with Face ID or the passcode for this use alone.
@@ -107,6 +107,8 @@ protocol PhoneKeyStore {
     func read(_ item: StoredItem) throws -> Data?
     /// Replaces the item whole, or adds it.
     func write(_ item: StoredItem, _ data: Data) throws
+    /// Replaces the item whole. No such item is an error.
+    func replace(_ item: StoredItem, _ data: Data) throws
     /// Nothing to delete isn't an error.
     func delete(_ item: StoredItem) throws
 }
@@ -155,15 +157,25 @@ struct KeychainStore: PhoneKeyStore {
         return data
     }
 
-    func write(_ item: StoredItem, _ data: Data) throws {
-        let attributes: [String: Any] = [
+    private func attributes(_ data: Data) -> [String: Any] {
+        [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
-        var status = SecItemUpdate(query(item) as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(query(item).merging(attributes) { $1 } as CFDictionary, nil)
+    }
+
+    func replace(_ item: StoredItem, _ data: Data) throws {
+        let status = SecItemUpdate(query(item) as CFDictionary, attributes(data) as CFDictionary)
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+    }
+
+    func write(_ item: StoredItem, _ data: Data) throws {
+        do {
+            return try replace(item, data)
+        } catch let error as KeychainError where error.status == errSecItemNotFound {
+            // The first time: add it.
         }
+        let status = SecItemAdd(query(item).merging(attributes(data)) { $1 } as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError(status: status) }
     }
 
