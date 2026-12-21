@@ -31,6 +31,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The checks before publishing the iPhone library refuse what they should
         run: python3 .github/scripts/test_check_publish.py
+      - name: The check that CodeQL read every Swift file fails when it should
+        run: python3 .github/scripts/test_check_swift_scanned.py
       # Before the desktop libraries are installed: what the iPhone app will
       # use must build without them.
       - name: The phone's crates have no desktop or simulated parts
