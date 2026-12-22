@@ -3,6 +3,10 @@
 //! `parse_bip32_get_authentikey`, `parse_bip32_get_extendedkey` and
 //! `get_pubkey_from_signature`).
 //!
+//! Licence: pysatochip is Satochip's, published under LGPL-3.0. How this
+//! ported code is licensed is being settled with Satochip (this crate's
+//! README, "Where the code comes from").
+//!
 //! The card sends a public key as its x-coordinate only, signed by the key
 //! itself: the y-coordinate is whichever of the two that makes the signature
 //! valid. Keys from the BIP32 tree are signed a second time by the card's

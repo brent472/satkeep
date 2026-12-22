@@ -2,6 +2,10 @@
 //! 0.18.10 (`SecureChannel.py`, and `card_encrypt_secure_channel` and
 //! `card_decrypt_secure_channel` in `CardConnector.py`).
 //!
+//! Licence: pysatochip is Satochip's, published under LGPL-3.0. How this
+//! ported code is licensed is being settled with Satochip (this crate's
+//! README, "Where the code comes from").
+//!
 //! - The host sends a fresh session key; the card answers with its own,
 //!   signed (see [`crate::response::channel_key`]).
 //! - Both take the x-coordinate of the ECDH point on secp256k1 as the shared
