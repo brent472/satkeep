@@ -35,24 +35,25 @@ The design is the app's note (private for now). `card_status` and `card_key` use
 
 - **`CardLink` goes the other way: Swift makes it, and Rust calls it.** It has one call, `send`, which takes a command and gives the card's answer and status, or `Moved` (the card went away) or `Ended` (the session ended). It carries bytes and has no rules. Any other error from Swift counts as `Ended`.
 - **Once a link breaks, nothing more is sent on it in that call,** and the refusal is `Moved` or `Ended`. Swift must not use it for another call, or for two at once.
-- **The PIN is sent at most once in a call,** and only through the card's secure channel, which the card's identity key must have signed. If the card says it has lost the channel, the PIN isn't sent again: the call is refused. Any other command is, once, through a new channel.
+- **The PIN is sent at most once in a call,** and only through the card's secure channel. The card's identity key must have signed every channel used; that can be checked only after the PIN is sent, and the call is refused if it fails. If the card says it has lost the channel, the PIN isn't sent again: the call is refused. Any other command is, once, through a new channel.
 - **A card with one try left is refused before the PIN is sent** (`OneTryLeft`): a wrong PIN would lock it for good. That goes by what the card's status says, which isn't proven. The computer tool, `satkeep`, doesn't refuse there.
 - **`card_key` reads only `m/87'/1'/0'`** and the two keys above it, for the fingerprints. The card itself would give any path.
 - **An earlier answer given again can't pass for the key:** the same key for two paths is refused.
-- **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card could learn a PIN typed for it.
+- **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card, or something between the phone and the real card that plays a fake one from the start, could learn the PIN and give its own key as the Savings key. The check alone won't protect the first PIN: a set-up 0.12 card shows its certificate only after the PIN.
 - **Nothing uses them yet.** The Swift that talks to iOS's NFC, and the PIN field, come in the next pull request.
 - **Not published:** nothing with the card code is, until its licence is settled ("Publishing it", below).
 
 | Refusal | When | PIN sent? |
 | --- | --- | --- |
 | `PinShape` | Not 4 to 16 digits | No. Nothing is sent |
-| `NotSatochip`, `TooOld`, `NotSetUp`, `NoSeed`, `SecondFactor` | A card Satkeep can't use | No |
+| `NotSatochip`, `TooOld`, `SecondFactor` | A card Satkeep can't use | No |
+| `NotSetUp`, `NoSeed` | The same | No, if the card's status says so. Maybe, if it says so only later |
 | `Blocked` | The PIN is already locked | No, or it was the last try |
 | `OneTryLeft` | One wrong PIN would lock the card | No |
-| `WrongPin`, with the tries left | The card refused the PIN | Yes: one try used |
+| `WrongPin`, with the tries left | The card refused the PIN | Yes: one try used, by what the card says |
 | `Moved`, `Ended` | The link broke | Maybe |
 | `BadAnswer` | An answer whose shape or signature is wrong | Maybe |
-| `RandomFailed` | The phone's random source gave an error | No |
+| `RandomFailed` | The phone's random source gave an error | Maybe |
 | `Other` | Anything else | Maybe |
 
 ## The Swift package

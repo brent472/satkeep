@@ -51,7 +51,7 @@ const FIRST_KEY_MESSAGE: usize = 5;
 
 #[test]
 fn a_channel_signed_by_another_key_is_refused() {
-    let (_, mut card) = open(fresh().signing_only_channels(0), None);
+    let (_, mut card) = open(fresh().signing_only_channels(0..0), None);
     assert!(matches!(card.unlock(&pin()), Err(Error::BadAnswer(_))));
     // And stays refused: nothing about the card is known.
     assert!(card.unlock(&pin()).is_err());
@@ -61,14 +61,30 @@ fn a_channel_signed_by_another_key_is_refused() {
 #[test]
 fn so_is_a_second_channel() {
     // Before the identity key is known, then after.
-    let (_, mut card) = open(fresh().signing_only_channels(1), Some((IDENTITY_MESSAGE, true)));
+    let (_, mut card) = open(fresh().signing_only_channels(0..1), Some((IDENTITY_MESSAGE, true)));
     assert!(matches!(card.unlock(&pin()), Err(Error::BadAnswer(_))));
 
-    let (sim, mut card) = open(fresh().signing_only_channels(1), Some((FIRST_KEY_MESSAGE, true)));
+    let (sim, mut card) = open(fresh().signing_only_channels(0..1), Some((FIRST_KEY_MESSAGE, true)));
     card.unlock(&pin()).unwrap();
     assert!(matches!(card.public_key(), Err(Error::BadAnswer(_))));
     // The card refused nothing: Satkeep stopped before asking for a key again.
     assert_eq!(sim.borrow().derived().len(), 1);
+}
+
+/// Whoever opened the first channel has the PIN. A good second channel,
+/// asked for by saying the first was lost, must not hide that.
+#[test]
+fn the_channel_that_carried_the_pin_is_checked_though_a_later_one_is_good() {
+    let (_, mut card) = open(fresh().signing_only_channels(1..9), Some((IDENTITY_MESSAGE, true)));
+    assert!(matches!(card.unlock(&pin()), Err(Error::BadAnswer(_))));
+    assert!(matches!(card.public_key(), Err(Error::Locked)));
+
+    // Nor may a second unlock, once the first has failed.
+    let (_, mut card) = open(fresh().signing_only_channels(1..9), None);
+    for _ in 0..2 {
+        assert!(matches!(card.unlock(&pin()), Err(Error::BadAnswer(_))));
+        assert!(matches!(card.public_key(), Err(Error::Locked)));
+    }
 }
 
 #[test]

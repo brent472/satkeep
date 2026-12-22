@@ -218,9 +218,10 @@ pub struct Card<T: Transport> {
     transport: T,
     status: Status,
     channel: Option<Channel>,
-    /// The authentikey's signature of the open channel, until the
-    /// authentikey is read and checks it.
-    endorsement: Option<Endorsement>,
+    /// The authentikey's signature of every channel opened before the
+    /// authentikey was known. All of them have to check, not only the last:
+    /// one of them carried the PIN.
+    endorsements: Vec<Endorsement>,
     /// The card's fixed identity key, read once unlocked; every key the card
     /// derives comes signed by it.
     authentikey: Option<PublicKey>,
@@ -269,7 +270,7 @@ impl<T: Transport> Card<T> {
         if second_factor {
             return Err(Error::SecondFactor);
         }
-        Ok(Self { transport, status, channel: None, endorsement: None, authentikey: None })
+        Ok(Self { transport, status, channel: None, endorsements: vec![], authentikey: None })
     }
 
     pub fn status(&self) -> Status {
@@ -277,7 +278,9 @@ impl<T: Transport> Card<T> {
     }
 
     /// Opens the secure channel and sends `pin` through it, once. Then reads
-    /// the card's authentikey, and checks it signed the channel.
+    /// the card's authentikey, and checks it signed each channel used. That can
+    /// only be known after the PIN is sent, so this can't keep the PIN from a
+    /// false card, but it never succeeds with one that carried it.
     pub fn unlock(&mut self, pin: &Pin) -> Result<(), Error> {
         let (_, sw) = self.send(INS_VERIFY_PIN, 0x00, 0x00, &pin.0)?;
         match sw {
@@ -295,12 +298,18 @@ impl<T: Transport> Card<T> {
             other => return Err(Error::Refused(other)),
         }
         let authentikey = response::authentikey(&answer)?;
-        match (self.endorsement.take(), self.authentikey) {
-            (Some(endorsement), _) => endorsement.check(&authentikey)?,
-            // Unlocked before: this channel's signature was checked then.
-            (None, Some(known)) if known == authentikey => {}
-            (None, _) => return Err(Error::BadAnswer("an identity key that didn't sign the secure channel")),
+        let checked = match self.authentikey {
+            // Unlocked before: every channel's signature is already checked.
+            Some(known) if known == authentikey => Ok(()),
+            Some(_) => Err(Error::BadAnswer("another identity key than before")),
+            None => self.endorsements.iter().try_for_each(|endorsement| endorsement.check(&authentikey)),
+        };
+        if checked.is_err() {
+            // The signatures are kept, so unlocking again fails too.
+            self.channel = None;
+            return checked;
         }
+        self.endorsements.clear();
         self.authentikey = Some(authentikey);
         Ok(())
     }
@@ -442,7 +451,7 @@ impl<T: Transport> Card<T> {
         let (card_key, endorsement) = response::channel_key(&answer)?;
         match self.authentikey {
             Some(authentikey) => endorsement.check(&authentikey)?,
-            None => self.endorsement = Some(endorsement),
+            None => self.endorsements.push(endorsement),
         }
         self.channel = Some(opening.finish(&card_key));
         Ok(())

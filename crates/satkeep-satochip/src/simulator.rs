@@ -18,6 +18,8 @@
 //! It records which commands it ran, and which paths it derived, but never
 //! a command's data: that would hold the PIN.
 
+use std::ops::Range;
+
 use satkeep_savings::bitcoin::NetworkKind;
 use satkeep_savings::bitcoin::bip32::{ChildNumber, DerivationPath, Xpriv};
 use satkeep_savings::bitcoin::hashes::{Hash, sha256};
@@ -50,7 +52,7 @@ pub struct SimulatedCard {
     high_s: bool,
     lying: bool,
     channels: usize,
-    channels_signed: usize,
+    channels_signed: Range<usize>,
     commands: Vec<u8>,
     derived: Vec<DerivationPath>,
 }
@@ -74,7 +76,7 @@ impl SimulatedCard {
             high_s: false,
             lying: false,
             channels: 0,
-            channels_signed: usize::MAX,
+            channels_signed: 0..usize::MAX,
             commands: Vec::new(),
             derived: Vec::new(),
         }
@@ -93,10 +95,10 @@ impl SimulatedCard {
         self
     }
 
-    /// Signs only its first `count` channels with its identity key, and the
-    /// rest with some other key: a channel that something else opened.
-    pub fn signing_only_channels(mut self, count: usize) -> Self {
-        self.channels_signed = count;
+    /// Signs only these channels (from 0) with its identity key, and the rest
+    /// with some other key: a channel that something else opened.
+    pub fn signing_only_channels(mut self, which: Range<usize>) -> Self {
+        self.channels_signed = which;
         self
     }
 
@@ -147,7 +149,7 @@ impl SimulatedCard {
         let mut answer = chunk(x);
         let signature = self.sign(&session, &answer);
         answer.extend(chunk(&signature));
-        let signer = if self.channels < self.channels_signed { self.authentikey } else { secret() };
+        let signer = if self.channels_signed.contains(&self.channels) { self.authentikey } else { secret() };
         self.channels += 1;
         let endorsement = self.sign(&signer, &answer);
         answer.extend(chunk(&endorsement));

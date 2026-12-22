@@ -329,7 +329,9 @@ fn a_channel_that_is_always_lost_is_refused() {
     assert_eq!(link.messages(), PIN_MESSAGE + 4);
 }
 
-/// The card's identity key has to sign every channel. Without that, whoever
+/// The card's identity key has to sign every channel. This is the signature
+/// missing; `satkeep-satochip`'s tests/channel.rs has the wrong one, which can
+/// be known only after the PIN is sent. Without the check, whoever
 /// carries the messages could put a channel of their own in the middle.
 #[test]
 fn a_channel_the_card_didnt_sign_is_refused() {
