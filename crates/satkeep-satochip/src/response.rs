@@ -57,10 +57,6 @@ impl<'a> Reader<'a> {
     fn so_far(&self) -> &'a [u8] {
         &self.answer[..self.at]
     }
-
-    fn done(&self) -> bool {
-        self.at == self.answer.len()
-    }
 }
 
 /// The ECDSA signature in `der` (as the card sends it, perhaps high-S), in
@@ -99,23 +95,24 @@ fn self_signed(x: &[u8], message: &[u8], der: &[u8]) -> Result<PublicKey, Error>
 }
 
 /// The card's session key from its answer to opening the secure channel:
-/// `[x | self-signature]`, then optionally `[authentikey's signature]` of
-/// all that. Returns the key, and the authentikey's signature to check once
-/// the authentikey is known (it can be read only once the channel is open).
-pub(crate) fn channel_key(answer: &[u8]) -> Result<(PublicKey, Option<Endorsement>), Error> {
+/// `[x | self-signature]`, then `[authentikey's signature]` of all that.
+/// Returns the key, and the authentikey's signature to check once the
+/// authentikey is known (it can be read only once the channel is open).
+///
+/// pysatochip treats the second signature as optional. Every applet Satkeep
+/// takes (0.12 and later) sends it, so a missing one is refused: it would let
+/// whoever carries the messages open a channel of their own.
+pub(crate) fn channel_key(answer: &[u8]) -> Result<(PublicKey, Endorsement), Error> {
     let mut reader = Reader::new(answer);
     let x = reader.chunk()?;
     let message = reader.so_far();
     let key = self_signed(x, message, reader.chunk()?)?;
     let signed = reader.so_far().to_vec();
-    if reader.done() {
-        return Ok((key, None));
-    }
     let signature = reader.chunk()?;
     if signature.is_empty() {
-        return Ok((key, None));
+        return Err(Error::BadAnswer("a secure channel the card's own key didn't sign"));
     }
-    Ok((key, Some(Endorsement { signed, signature: signature.to_vec() })))
+    Ok((key, Endorsement { signed, signature: signature.to_vec() }))
 }
 
 /// A signature by the authentikey, kept until the authentikey is known.
@@ -183,7 +180,7 @@ mod tests {
         // Its self-signature is high-S: read all the same.
         let (session, endorsement) = channel_key(&bytes(CHANNEL_RESPONSE)).unwrap();
         assert_eq!(session, key(CHANNEL_CARD_KEY));
-        endorsement.expect("the authentikey's signature").check(&authentikey).unwrap();
+        endorsement.check(&authentikey).unwrap();
 
         // One key with an odd y, one with an even y (and high-S signatures).
         for (answer, expected, code) in [
@@ -201,7 +198,16 @@ mod tests {
         let other = key(EXTENDED_KEY_0);
         assert!(matches!(extended_key(&bytes(EXTENDED_RESPONSE_1), &other), Err(Error::BadAnswer(_))));
         let (_, endorsement) = channel_key(&bytes(CHANNEL_RESPONSE)).unwrap();
-        assert!(matches!(endorsement.unwrap().check(&other), Err(Error::BadAnswer(_))));
+        assert!(matches!(endorsement.check(&other), Err(Error::BadAnswer(_))));
+    }
+
+    #[test]
+    fn a_channel_without_the_authentikeys_signature_is_refused() {
+        let good = bytes(CHANNEL_RESPONSE);
+        let first = 36 + usize::from(u16::from_be_bytes([good[34], good[35]]));
+        for answer in [good[..first].to_vec(), [&good[..first], &[0, 0]].concat()] {
+            assert!(matches!(channel_key(&answer), Err(Error::BadAnswer(_))));
+        }
     }
 
     #[test]

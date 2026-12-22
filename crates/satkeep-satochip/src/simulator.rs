@@ -49,6 +49,8 @@ pub struct SimulatedCard {
     last_derived: Option<SecretKey>,
     high_s: bool,
     lying: bool,
+    channels: usize,
+    channels_signed: usize,
     commands: Vec<u8>,
     derived: Vec<DerivationPath>,
 }
@@ -71,6 +73,8 @@ impl SimulatedCard {
             last_derived: None,
             high_s: false,
             lying: false,
+            channels: 0,
+            channels_signed: usize::MAX,
             commands: Vec::new(),
             derived: Vec::new(),
         }
@@ -87,6 +91,18 @@ impl SimulatedCard {
     pub fn lying(mut self) -> Self {
         self.lying = true;
         self
+    }
+
+    /// Signs only its first `count` channels with its identity key, and the
+    /// rest with some other key: a channel that something else opened.
+    pub fn signing_only_channels(mut self, count: usize) -> Self {
+        self.channels_signed = count;
+        self
+    }
+
+    /// Changes the card's identity key, as another card would have.
+    pub fn change_identity(&mut self) {
+        self.authentikey = secret();
     }
 
     /// Takes the card off the reader and puts it back: it forgets the
@@ -131,7 +147,9 @@ impl SimulatedCard {
         let mut answer = chunk(x);
         let signature = self.sign(&session, &answer);
         answer.extend(chunk(&signature));
-        let endorsement = self.sign(&self.authentikey, &answer);
+        let signer = if self.channels < self.channels_signed { self.authentikey } else { secret() };
+        self.channels += 1;
+        let endorsement = self.sign(&signer, &answer);
         answer.extend(chunk(&endorsement));
         self.session = Some(session);
         (answer, OK)

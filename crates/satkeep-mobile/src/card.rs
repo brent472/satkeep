@@ -140,8 +140,8 @@ impl From<CardLinkError> for CardRefusal {
     }
 }
 
-/// Swift's link as `satkeep-satochip`'s transport. Once it breaks it stays
-/// broken: nothing is ever sent again on it.
+/// Swift's link as `satkeep-satochip`'s transport, for one call. Once it
+/// breaks it stays broken: nothing more is sent on it in that call.
 struct Link<'a> {
     link: &'a dyn CardLink,
     broke: &'a Cell<Option<CardLinkError>>,
@@ -209,8 +209,8 @@ pub fn card_status(link: Arc<dyn CardLink>) -> Result<CardStatus, CardRefusal> {
 }
 
 /// The card's Savings public key, at the test-only path `m/87'/1'/0'`. Sends
-/// the PIN once, through the card's secure channel, and only to a card with
-/// at least 2 tries left. Signs nothing.
+/// the PIN at most once, through the card's secure channel, and only to a card
+/// that says it has at least 2 tries left. Signs nothing.
 ///
 /// The PIN's digits come as two numbers, big-endian and in order, with zeros
 /// after the last, because numbers cross from Swift without a buffer. As

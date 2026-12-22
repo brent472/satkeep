@@ -260,42 +260,161 @@ fn a_broken_link_is_named_and_nothing_more_is_sent() {
     }
 }
 
-/// `satkeep-satochip` sends one command again if the card says it lost the
-/// secure channel. The card says so before reading what's inside, so for the
-/// PIN that uses no try.
+/// The first four messages, and how a relay's changes are written below:
+/// 0 select, 1 status, 2 the channel, 3 the PIN, 4 the identity key, 5 the
+/// master key, 6 its child `m/87'/1'`, 7 the Savings key.
+const CHANNEL_MESSAGE: usize = 2;
+const LOST: u16 = 0x9C21;
+
+/// The PIN is sent once, whatever comes back. `satkeep-satochip` sends other
+/// commands again if the card says it lost the secure channel, never the PIN.
 #[test]
-fn a_lost_channel_costs_no_pin_try() {
-    let losing = |times: usize| {
-        let mut lost = 0;
-        Link::with(
-            SimulatedCard::new(PIN),
-            Box::new(move |n, card| {
-                // The PIN's message, then its second go after a new channel.
-                if n >= PIN_MESSAGE && (n - PIN_MESSAGE).is_multiple_of(2) && lost < times {
-                    lost += 1;
-                    card.reset();
-                }
-                Ok(())
-            }),
-            Box::new(|_, answer| Ok(answer)),
-        )
-    };
-    let link = losing(1);
-    assert!(key(&link, PIN).is_ok());
-    let card = link.card();
-    assert_eq!((pins_run(&card), card.tries_left()), (1, SimulatedCard::TRIES));
-
-    let link = losing(1);
-    assert_eq!(key(&link, WRONG), Err(CardRefusal::WrongPin { tries_left: Some(4) }));
-    let card = link.card();
-    assert_eq!((pins_run(&card), card.tries_left()), (1, 4));
-
-    // Lost both times: it stops there, and the card never read the PIN.
-    let link = losing(2);
+fn a_lost_channel_never_sends_the_pin_again() {
+    // The card really lost it, so it never read the PIN.
+    for pin in [PIN, WRONG] {
+        let forgets = Box::new(|n: usize, card: &mut SimulatedCard| {
+            if n == PIN_MESSAGE {
+                card.reset();
+            }
+            Ok(())
+        });
+        let link = Link::with(SimulatedCard::new(PIN), forgets, Box::new(|_, answer| Ok(answer)));
+        assert_eq!(key(&link, pin), Err(CardRefusal::Other));
+        assert_eq!(link.messages(), PIN_MESSAGE + 1);
+        let card = link.card();
+        assert_eq!((pins_run(&card), card.tries_left()), (0, SimulatedCard::TRIES));
+        assert!(key(&Link::to(card), PIN).is_ok());
+    }
+    // The card read a wrong PIN, and something between it and the phone says
+    // the channel was lost. With 2 tries left, a second go would lock it.
+    let link = Link::answering(spend_tries(SimulatedCard::new(PIN), 2), |n, mut answer| {
+        if n == PIN_MESSAGE {
+            answer.status = LOST;
+        }
+        answer
+    });
     assert_eq!(key(&link, WRONG), Err(CardRefusal::Other));
-    assert_eq!(link.messages(), PIN_MESSAGE + 3);
-    let card = link.card();
-    assert_eq!((pins_run(&card), card.tries_left()), (0, SimulatedCard::TRIES));
+    assert_eq!(link.card().tries_left(), 1);
+}
+
+/// Any other command is sent again, once, through a new channel.
+#[test]
+fn a_channel_lost_after_the_pin_is_opened_again() {
+    let link = Link::answering(SimulatedCard::new(PIN), |n, mut answer| {
+        if n == PIN_MESSAGE + 1 {
+            answer.status = LOST;
+        }
+        answer
+    });
+    assert!(key(&link, PIN).is_ok());
+    assert_eq!(pins_run(&link.card()), 1);
+}
+
+/// Once: a card that always says so is refused, not asked for ever.
+#[test]
+fn a_channel_that_is_always_lost_is_refused() {
+    let link = Link::with(
+        SimulatedCard::new(PIN),
+        // Stops the test if it would never end.
+        Box::new(|n, _| if n < 30 { Ok(()) } else { Err(CardLinkError::Ended) }),
+        Box::new(|n, mut answer| {
+            // Message 4, the new channel (5), then message 4's command again.
+            if n > PIN_MESSAGE && n != PIN_MESSAGE + 2 {
+                answer.status = LOST;
+            }
+            Ok(answer)
+        }),
+    );
+    assert_eq!(key(&link, PIN), Err(CardRefusal::Other));
+    assert_eq!(link.messages(), PIN_MESSAGE + 4);
+}
+
+/// The card's identity key has to sign every channel. Without that, whoever
+/// carries the messages could put a channel of their own in the middle.
+#[test]
+fn a_channel_the_card_didnt_sign_is_refused() {
+    let without_signature = |mut answer: CardAnswer, empty: bool| {
+        let first = usize::from(u16::from_be_bytes([answer.data[34], answer.data[35]]));
+        answer.data.truncate(36 + first);
+        if empty {
+            answer.data.extend([0, 0]);
+        }
+        answer
+    };
+    for empty in [false, true] {
+        // The first one: before the PIN is sent.
+        let link = Link::answering(SimulatedCard::new(PIN), move |n, answer| {
+            if n == CHANNEL_MESSAGE { without_signature(answer, empty) } else { answer }
+        });
+        assert_eq!(key(&link, PIN), Err(CardRefusal::BadAnswer));
+        assert_eq!((link.messages(), pins_run(&link.card())), (CHANNEL_MESSAGE + 1, 0));
+
+        // A second one, asked for once the card has the PIN: before the
+        // identity key is read (message 4), and after (message 5).
+        for at in [4, 5] {
+            let link = Link::answering(SimulatedCard::new(PIN), move |n, mut answer| {
+                if n == at {
+                    answer.status = LOST;
+                }
+                if n == at + 1 { without_signature(answer, empty) } else { answer }
+            });
+            assert_eq!(key(&link, PIN), Err(CardRefusal::BadAnswer), "message {at}");
+            assert_eq!(link.messages(), at + 2);
+        }
+    }
+}
+
+/// An earlier answer given again in place of a later one, in every
+/// combination. The card's answers don't say which path they're for, so the
+/// master key could pass for the Savings key.
+#[test]
+fn an_answer_given_again_never_gives_another_key() {
+    let (expected, mut card) = read_directly(SimulatedCard::new(PIN), PIN);
+    let mut refused = 0;
+    // What to give as the answers to messages 5, 6 and 7. 4 to 7 are every
+    // answer that holds a key.
+    for five in 4..=5 {
+        for six in 4..=6 {
+            for seven in 4..=7 {
+                let mut seen = Vec::new();
+                let link = Link::answering(card, move |n, answer| {
+                    seen.push(answer);
+                    let give = match n {
+                        5 => five,
+                        6 => six,
+                        7 => seven,
+                        n => n,
+                    };
+                    seen[give].clone()
+                });
+                match key(&link, PIN) {
+                    Ok(got) => assert_eq!(got, expected, "{five} {six} {seven}"),
+                    Err(refusal) => {
+                        assert_eq!(refusal, CardRefusal::BadAnswer);
+                        refused += 1;
+                    }
+                }
+                card = link.card();
+            }
+        }
+    }
+    assert_eq!(refused, 2 * 3 * 4 - 1);
+
+    // "Out of memory" makes the phone ask for the master key again, which
+    // leaves a spare answer to give later.
+    for later in [7, 8] {
+        let mut spare = None;
+        let link = Link::answering(card, move |n, mut answer| {
+            if n == 5 {
+                spare = Some(answer.clone());
+                answer.status = 0x9C01;
+                answer.data.clear();
+            }
+            if n == later { spare.clone().unwrap() } else { answer }
+        });
+        assert_eq!(key(&link, PIN), Err(CardRefusal::BadAnswer), "message {later}");
+        card = link.card();
+    }
 }
 
 fn holds(sent: &[Vec<u8>], secret: &[u8]) -> bool {
@@ -317,10 +436,10 @@ fn the_pin_never_crosses_the_link_in_the_clear() {
     }
 }
 
-/// Each answer cut short, lengthened or with one byte changed: never a panic,
-/// and never a key that isn't the card's own.
+/// Each answer cut short, lengthened, or with one byte in eleven changed: never
+/// a panic, and never a key that isn't the card's own.
 #[test]
-fn a_changed_answer_never_gives_another_key() {
+fn a_damaged_answer_never_gives_another_key() {
     let (expected, mut card) = read_directly(SimulatedCard::new(PIN), PIN);
     let lengths = {
         let lengths = Arc::new(Mutex::new(Vec::new()));
