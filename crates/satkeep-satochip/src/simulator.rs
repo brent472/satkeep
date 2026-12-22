@@ -102,6 +102,11 @@ impl SimulatedCard {
         self
     }
 
+    /// How many secure channels it has opened.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
     /// Changes the card's identity key, as another card would have.
     pub fn change_identity(&mut self) {
         self.authentikey = secret();

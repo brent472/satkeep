@@ -280,7 +280,9 @@ impl<T: Transport> Card<T> {
     /// Opens the secure channel and sends `pin` through it, once. Then reads
     /// the card's authentikey, and checks it signed each channel used. That can
     /// only be known after the PIN is sent, so this can't keep the PIN from a
-    /// false card, but it never succeeds with one that carried it.
+    /// false card. But it never succeeds unless one identity key signed every
+    /// channel, the one that carried the PIN included. It doesn't check that
+    /// the key is a genuine card's.
     pub fn unlock(&mut self, pin: &Pin) -> Result<(), Error> {
         let (_, sw) = self.send(INS_VERIFY_PIN, 0x00, 0x00, &pin.0)?;
         match sw {

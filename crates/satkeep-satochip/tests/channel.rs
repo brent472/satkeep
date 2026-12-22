@@ -80,9 +80,11 @@ fn the_channel_that_carried_the_pin_is_checked_though_a_later_one_is_good() {
     assert!(matches!(card.public_key(), Err(Error::Locked)));
 
     // Nor may a second unlock, once the first has failed.
-    let (_, mut card) = open(fresh().signing_only_channels(1..9), None);
-    for _ in 0..2 {
+    let (sim, mut card) = open(fresh().signing_only_channels(1..9), None);
+    for attempt in 1..=2 {
         assert!(matches!(card.unlock(&pin()), Err(Error::BadAnswer(_))));
+        // The channel that failed isn't used for the PIN again.
+        assert_eq!(sim.borrow().channels(), attempt);
         assert!(matches!(card.public_key(), Err(Error::Locked)));
     }
 }

@@ -39,7 +39,7 @@ The design is the app's note (private for now). `card_status` and `card_key` use
 - **A card with one try left is refused before the PIN is sent** (`OneTryLeft`): a wrong PIN would lock it for good. That goes by what the card's status says, which isn't proven. The computer tool, `satkeep`, doesn't refuse there.
 - **`card_key` reads only `m/87'/1'/0'`** and the two keys above it, for the fingerprints. The card itself would give any path.
 - **An earlier answer given again can't pass for the key:** the same key for two paths is refused.
-- **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card, or something between the phone and the real card that plays a fake one from the start, could learn the PIN and give its own key as the Savings key. The check alone won't protect the first PIN: a set-up 0.12 card shows its certificate only after the PIN.
+- **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card, or something between the phone and the real card that plays a fake one from the start, could learn the PIN and give its own key as the Savings key. The check alone won't protect the PIN: a set-up 0.12 card shows its certificate only after it. That would need the card's identity key remembered from before.
 - **Nothing uses them yet.** The Swift that talks to iOS's NFC, and the PIN field, come in the next pull request.
 - **Not published:** nothing with the card code is, until its licence is settled ("Publishing it", below).
 
