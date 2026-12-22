@@ -16,6 +16,8 @@ final class SoftwareChip: Chip {
     private(set) var contexts: [LAContext] = []
     /// What the next `agree` throws, like a chip that refuses.
     var nextError: Error?
+    /// Answers `agree` in place of the key asked for, like another chip.
+    var otherKey: P256.KeyAgreement.PrivateKey?
 
     func makeKey() throws -> Data {
         let reference = Data(UUID().uuidString.utf8)
@@ -43,7 +45,7 @@ final class SoftwareChip: Chip {
         guard let context = context as? TestContext, context.approved, !context.invalidated else {
             throw PhoneKeyOutcome.failed
         }
-        guard let key = keys[reference] else { throw PhoneKeyOutcome.failed }
+        guard let key = otherKey ?? keys[reference] else { throw PhoneKeyOutcome.failed }
         return try key.sharedSecretFromKeyAgreement(with: oneTimeKey)
     }
 
@@ -60,10 +62,11 @@ final class SoftwareChip: Chip {
     }
 }
 
-/// The Keychain, in memory. Counts writes.
+/// The Keychain, in memory. Counts writes and deletes, failed deletes too.
 final class MemoryStore: PhoneKeyStore {
     var items: [StoredItem: Data] = [:]
     private(set) var writes = 0
+    private(set) var deletes = 0
     /// Like protected data on a locked phone. The first answers come from
     /// `nextAvailable`, in order; after that it's `available`.
     var available = true
@@ -104,6 +107,7 @@ final class MemoryStore: PhoneKeyStore {
     }
 
     func delete(_ item: StoredItem) throws {
+        deletes += 1
         if let error = deleteErrors[item] { throw error }
         items[item] = nil
     }

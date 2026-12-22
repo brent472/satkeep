@@ -56,6 +56,31 @@ final class PhoneKeyTests: XCTestCase {
         XCTAssertEqual(approvals.contexts.count, asked, what, file: file, line: line)
     }
 
+    /// What `checkAgain` gives, with nothing written, deleted or made, and
+    /// Face ID asked `asked` times.
+    private func expectCheckAgain(
+        _ expected: CheckAgainOutcome, asked: Int, _ what: String = "", file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let (items, writes, deletes) = (store.items, store.writes, store.deletes)
+        let (chipKeys, before) = (chip.keys.count, approvals.contexts.count)
+        let outcome = await engine.checkAgain(reason: "check words")
+        XCTAssertEqual(outcome, expected, what, file: file, line: line)
+        XCTAssertTrue(store.items == items, "the items changed. \(what)", file: file, line: line)
+        XCTAssertEqual(store.writes, writes, what, file: file, line: line)
+        XCTAssertEqual(store.deletes, deletes, what, file: file, line: line)
+        XCTAssertEqual(chip.keys.count, chipKeys, what, file: file, line: line)
+        XCTAssertEqual(approvals.contexts.count - before, asked, what, file: file, line: line)
+        XCTAssertTrue(approvals.contexts.allSatisfy(\.invalidated), what, file: file, line: line)
+    }
+
+    /// `text` with its last letter or digit before `end` changed.
+    private func changed(_ text: String, before end: String) throws -> String {
+        let found = try XCTUnwrap(text.range(of: end, options: .backwards))
+        let index = text.index(before: found.lowerBound)
+        return text.replacingCharacters(in: index...index, with: text[index] == "2" ? "3" : "2")
+    }
+
     /// Runs `body` with nothing stored, then an unchecked key, then a ready
     /// one, and checks each is still there after.
     private func inEveryState(_ body: () async throws -> Void) async throws {
@@ -375,6 +400,11 @@ final class PhoneKeyTests: XCTestCase {
         XCTAssertEqual(unlocked, .failed)
         XCTAssertTrue(store.items.isEmpty)
         XCTAssertTrue(approvals.contexts.isEmpty)
+        // Checking again, on a ready key.
+        _ = try await engine.create(reason: "r")
+        let checked = await engine.checkAgain(reason: "")
+        XCTAssertEqual(checked, .failed)
+        XCTAssertEqual(approvals.contexts.count, 1)
     }
 
     func testOutcomesFromFaceIdAndTheChip() {
@@ -384,6 +414,9 @@ final class PhoneKeyTests: XCTestCase {
             (LAError(.passcodeNotSet), .noPasscode), (LAError(.authenticationFailed), .failed),
             (LAError(.biometryLockout), .failed), (KeychainError(status: errSecIO), .failed),
             (CheckFailed.refused, .failed), (CheckFailed.notThisChips, .failed), (PhoneKeyOutcome.alreadyHasOne, .alreadyHasOne),
+            // To `create`, the chip refusing is the error inside, as before.
+            (ChipRefused(error: LAError(.userCancel)), .cancelled),
+            (ChipRefused(error: NSError(domain: "CryptoTokenKit", code: -9)), .failed),
         ]
         for (error, expected) in cases {
             XCTAssertEqual(PhoneKeyEngine.outcome(of: error), expected, "\(error)")
@@ -419,6 +452,177 @@ final class PhoneKeyTests: XCTestCase {
         for text in [keys.fingerprint, keys.savingsKey] {
             XCTAssertFalse(texts.contains { text.contains($0) }, "Z is in the public keys")
         }
+    }
+
+    // MARK: Checking a ready key again
+
+    func testCheckAgainOpensAReadyKeyWithItsOwnApproval() async throws {
+        let keys = try await engine.create(reason: "r")
+        await expectCheckAgain(.opened, asked: 1)
+        XCTAssertEqual(approvals.reasons, ["r", "check words"])
+        XCTAssertTrue(chip.contexts.last === approvals.contexts.last)
+        // A second check asks again, and the chip never gets a used approval.
+        await expectCheckAgain(.opened, asked: 1)
+        XCTAssertEqual(Set(approvals.contexts.map(ObjectIdentifier.init)).count, 3)
+        XCTAssertEqual(chip.contexts.count, 3)
+        XCTAssertTrue(approvals.contexts.allSatisfy { $0.touchIDAuthenticationAllowableReuseDuration == 0 })
+        await expectState(.ready)
+        let after = try await engine.publicKeys()
+        XCTAssertEqual(after, keys)
+    }
+
+    func testCheckAgainGivesFaceIdsOwnOutcomes() async throws {
+        _ = try await engine.create(reason: "r")
+        let chipUses = chip.contexts.count
+        let cases: [(LAError.Code, CheckAgainOutcome)] = [
+            (.userCancel, .cancelled), (.systemCancel, .cancelled), (.passcodeNotSet, .noPasscode),
+            (.authenticationFailed, .failed), (.biometryLockout, .failed),
+        ]
+        for (code, expected) in cases {
+            approvals.nextError = LAError(code)
+            await expectCheckAgain(expected, asked: 1, "\(code.rawValue)")
+        }
+        XCTAssertEqual(chip.contexts.count, chipUses, "the chip was asked without an approval")
+        await expectCheckAgain(.opened, asked: 1)
+    }
+
+    func testCheckAgainAsksNothingUnlessTheKeyIsReady() async throws {
+        await expectCheckAgain(.notReady, asked: 0, "none")
+        approvals.nextError = LAError(.userCancel)
+        await expectOutcome(.cancelled) { _ = try await self.engine.create(reason: "r") }
+        await expectState(.unchecked)
+        await expectCheckAgain(.notReady, asked: 0, "unchecked")
+        _ = try await engine.create(reason: "r")
+
+        // Can't tell: a locked phone, or an error on either item.
+        store.available = false
+        await expectCheckAgain(.notReady, asked: 0, "locked")
+        store.available = true
+        store.nextAvailable = [true, false]
+        await expectCheckAgain(.notReady, asked: 0, "locks while it's read")
+        for item in StoredItem.allCases {
+            store.readErrors = [item: KeychainError(status: errSecInteractionNotAllowed)]
+            await expectCheckAgain(.notReady, asked: 0, "an error on \(item)")
+        }
+        store.readErrors = [:]
+        // Ready when the state is read, then the chip gives no public key.
+        chip.nextAnswers = [true, false]
+        await expectCheckAgain(.notReady, asked: 0, "the chip gives nothing before Face ID")
+        XCTAssertTrue(chip.nextAnswers.isEmpty)
+        await expectCheckAgain(.opened, asked: 1)
+
+        // Can't be opened: items that don't add up, another chip key, or none.
+        let ready = store.items
+        store.items[.phoneKey] = Data("not json".utf8)
+        await expectCheckAgain(.notReady, asked: 0, "not a phone key item")
+        store.items = ready
+        store.items[.chipKey] = try chip.makeKey()
+        await expectState(.unusable)
+        await expectCheckAgain(.notReady, asked: 0, "another chip key")
+        store.items = ready
+        chip.loseKeys()
+        await expectState(.unusable)
+        await expectCheckAgain(.notReady, asked: 0, "the chip lost its key")
+        await expectState(.unusable)
+    }
+
+    func testCheckAgainSaysWhenTheChipRefusesAfterTheApproval() async throws {
+        _ = try await engine.create(reason: "r")
+        // Whatever error the chip gives, it isn't the owner's cancel.
+        let errors: [Error] = [
+            NSError(domain: "CryptoTokenKit", code: -9), LAError(.userCancel), LAError(.passcodeNotSet),
+            PhoneKeyOutcome.failed,
+        ]
+        for error in errors {
+            chip.nextError = error
+            await expectCheckAgain(.chipRefused, asked: 1, "\(error)")
+        }
+        await expectState(.ready)
+
+        // The chip's key goes while Face ID is asked.
+        let (items, writes, deletes) = (store.items, store.writes, store.deletes)
+        approvals.holdApprovals = true
+        let check = Task { await self.engine.checkAgain(reason: "r") }
+        await approvals.waitForAnApproval()
+        chip.loseKeys()
+        approvals.releaseApprovals()
+        let outcome = await check.value
+        XCTAssertEqual(outcome, .chipRefused)
+        XCTAssertTrue(store.items == items)
+        XCTAssertEqual(store.writes, writes)
+        XCTAssertEqual(store.deletes, deletes)
+        await expectState(.unusable)
+    }
+
+    func testCheckAgainDoesntOpenWithAnotherChipsAnswer() async throws {
+        _ = try await engine.create(reason: "r")
+        chip.otherKey = P256.KeyAgreement.PrivateKey()
+        await expectCheckAgain(.didNotOpen, asked: 1)
+        chip.otherKey = nil
+        await expectCheckAgain(.opened, asked: 1)
+    }
+
+    func testCheckAgainDoesntOpenAChangedItem() async throws {
+        _ = try await engine.create(reason: "r")
+        let good = try item()
+
+        // One character of the stored public keys, in both places, so the item
+        // still reads as ready.
+        var otherKey = good
+        otherKey.made.savingsKey = try changed(good.made.savingsKey, before: "/<0;1>/*")
+        otherKey.checked = otherKey.made
+        var otherFingerprint = good
+        otherFingerprint.made.fingerprint = try changed(good.made.fingerprint + "/", before: "/")
+            .replacingOccurrences(of: "/", with: "")
+        otherFingerprint.checked = otherFingerprint.made
+        // One byte of what's sealed.
+        var otherByte = good
+        otherByte.locked[otherByte.locked.count - 1] ^= 1
+        // A whole locked key made for other words, for the same chip.
+        var otherWords = good
+        let reference = try XCTUnwrap(store.items[.chipKey])
+        otherWords.locked = try sealNewPhoneKey(chipKey: XCTUnwrap(chip.publicKey(reference)).x963Representation).locked
+
+        for (what, bad) in [
+            ("savings key", otherKey), ("fingerprint", otherFingerprint), ("a byte", otherByte), ("words", otherWords),
+        ] {
+            XCTAssertNotEqual(bad, good, what)
+            store.items[.phoneKey] = try bad.encoded()
+            await expectState(.ready)
+            await expectCheckAgain(.didNotOpen, asked: 1, what)
+        }
+    }
+
+    func testCheckAgainUsesTheCheckedKeysNotTheOnesItWasMadeWith() async throws {
+        _ = try await engine.create(reason: "r")
+        let good = try item()
+        let wrong = try changed(good.made.savingsKey, before: "/<0;1>/*")
+        var wrongChecked = good
+        wrongChecked.checked?.savingsKey = wrong
+        var wrongMade = good
+        wrongMade.made.savingsKey = wrong
+        // Checking against `made` would open the first, and not the second.
+        let first = await engine.openAgain(wrongChecked, reason: "r")
+        XCTAssertEqual(first, .didNotOpen)
+        let second = await engine.openAgain(wrongMade, reason: "r")
+        XCTAssertEqual(second, .opened)
+        // Stored, either is an item that doesn't add up.
+        for bad in [wrongChecked, wrongMade] {
+            store.items[.phoneKey] = try bad.encoded()
+            await expectCheckAgain(.notReady, asked: 0)
+        }
+    }
+
+    func testTheKeychainStandInCountsWritesAndDeletes() async throws {
+        // What the checks above rely on: `create` writes, and `forget` deletes,
+        // so a check that did either would be seen.
+        _ = try await engine.create(reason: "r")
+        let (writes, deletes) = (store.writes, store.deletes)
+        XCTAssertGreaterThan(writes, 0)
+        try store.replace(.phoneKey, XCTUnwrap(store.items[.phoneKey]))
+        XCTAssertEqual(store.writes, writes + 1, "writing the same bytes again counts")
+        try engine.forget()
+        XCTAssertEqual(store.deletes, deletes + 2)
     }
 
     // MARK: The published vectors, made again with CryptoKit

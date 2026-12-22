@@ -42,6 +42,7 @@ import sys
 PACKAGE = {
     "checkSavingsRules", "SavingsRulesCheck", "SavingsRulesCheckError",
     "SatkeepPhoneKey", "PhoneKeyState", "PhoneKeyPublicKeys", "PhoneKeyOutcome", "UnlockOutcome", "FaceIdStatus",
+    "CheckAgainOutcome",
 }
 # SatkeepPhoneKey's calls: the note's list, "The Swift package".
 PHONE_KEY_CALLS = {
@@ -51,6 +52,7 @@ PHONE_KEY_CALLS = {
     "unlockSatkeep(reason:)",
     "publicKeys()",
     "forgetForTest()",
+    "checkAgainForTest(reason:)",
 }
 # UniFFI's own, which carries nothing.
 UNIFFI = {"uniffiEnsureSatkeepMobileInitialized"}
@@ -265,10 +267,14 @@ SELF_TESTS = {
     "a shared secret": broken(symbol(["PhoneKeyOutcome", "secret"], fragment("typeIdentifier", "SharedSecret"))),
     "an Any": broken(symbol(["UnlockOutcome", "detail"], fragment("keyword", "Any"))),
     "a generic call": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], generics=True)),
+    "the check again giving bytes": broken(symbol(["SatkeepPhoneKey", "checkAgainForTest(reason:)"], fragment("typeIdentifier", "Data"))),
+    "the check again taking a 64-bit number": broken(symbol(["SatkeepPhoneKey", "checkAgainForTest(reason:)"], fragment("typeIdentifier", "String"), fragment("typeIdentifier", "UInt64"))),
+    "a check again result that holds bytes": broken(symbol(["CheckAgainOutcome", "opened"], fragment("typeIdentifier", "Data"))),
     "an extra call": broken(symbol(["SatkeepPhoneKey", "unlockForever()"])),
     "a third public keys field": broken(dict(symbol(["PhoneKeyPublicKeys", "note"], fragment("typeIdentifier", "String")),
                                              kind={"identifier": "swift.property"})),
     "an agreed call missing": broken(remove=["SatkeepPhoneKey", "publicKeys()"]),
+    "the check again missing": broken(remove=["SatkeepPhoneKey", "checkAgainForTest(reason:)"]),
     "an empty graph": [{"symbols": []}],
 }
 GENERATED = ("Generated/satkeep_mobile.swift", """

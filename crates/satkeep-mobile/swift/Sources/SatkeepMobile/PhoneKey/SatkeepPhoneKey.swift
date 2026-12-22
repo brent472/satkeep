@@ -49,6 +49,14 @@ public enum SatkeepPhoneKey {
     public static func forgetForTest() {
         try? PhoneKeyEngine.real.forget()
     }
+
+    /// Runs `create`'s check again on a key that's already `ready`: Face ID or
+    /// the passcode with `reason`, the chip's answer, and Rust's check against
+    /// the stored public keys. Gives a name, and changes and deletes nothing,
+    /// whatever the result. For the test app only, like `forgetForTest()`.
+    public static func checkAgainForTest(reason: String) async -> CheckAgainOutcome {
+        await PhoneKeyEngine.real.checkAgain(reason: reason)
+    }
 }
 
 /// Where the phone key stands.
@@ -97,6 +105,27 @@ public enum UnlockOutcome: String, Equatable, Sendable {
     case unlocked
     case cancelled
     case noPasscode
+    case failed
+}
+
+/// What `checkAgainForTest` found. Nothing was changed or deleted.
+public enum CheckAgainOutcome: String, Equatable, Sendable {
+    /// The chip answered, and the key opened and gave exactly the stored
+    /// public keys.
+    case opened
+    /// The owner cancelled Face ID or the passcode.
+    case cancelled
+    /// The phone has no passcode, so nothing can be approved.
+    case noPasscode
+    /// The state isn't `ready`, or the key isn't locked to this phone's chip.
+    /// Nothing was asked.
+    case notReady
+    /// Approved, but the chip's key refused, or is gone.
+    case chipRefused
+    /// The chip answered, but the key didn't open, or didn't give the stored
+    /// public keys.
+    case didNotOpen
+    /// Anything else.
     case failed
 }
 

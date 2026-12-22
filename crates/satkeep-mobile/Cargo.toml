@@ -1,6 +1,6 @@
 [package]
 name = "satkeep-mobile"
-version = "0.2.0"
+version = "0.3.0"
 description = "The calls the Satkeep iPhone app makes into satkeep-savings"
 edition.workspace = true
 rust-version.workspace = true
