@@ -177,6 +177,35 @@ final class PhoneKeyEngine {
     /// exactly the public keys it was made with. Then step 6: writes them as
     /// checked, in the same item, in one write.
     private func check(_ item: StoredPhoneKey, reason: String) async throws -> PhoneKeyPublicKeys {
+        let lock = try chipLock(of: item)
+        let expected = PhoneKeyInfo(item.made)
+        let checked = try await openWithChip(item, lock, expected: expected, reason: reason)
+        // Rust only returns `expected`, but nothing is written as checked
+        // unless it's exactly that.
+        guard checked == expected else { throw CheckFailed.refused }
+        // And only over the same item and chip key that were checked: nothing
+        // changed them while Face ID was asked.
+        guard let now = try store.read(.phoneKey), StoredPhoneKey.decode(now) == item,
+            try store.read(.chipKey) == lock.reference
+        else { throw PhoneKeyOutcome.failed }
+        var ready = item
+        ready.checked = .init(checked)
+        // Only in the item's place: a key forgotten just now isn't put back.
+        try store.replace(.phoneKey, ready.encoded())
+        return PhoneKeyPublicKeys(checked)
+    }
+
+    /// What the chip needs to open a locked key.
+    private struct ChipLock {
+        /// The chip's reference to its key, as stored.
+        var reference: Data
+        /// The locked key's one-time key `E`.
+        var oneTimeKey: P256.KeyAgreement.PublicKey
+    }
+
+    /// Before asking for Face ID: is the key locked to this chip at all? Asks
+    /// for nothing: it compares public keys only.
+    private func chipLock(of item: StoredPhoneKey) throws -> ChipLock {
         guard let reference = try store.read(.chipKey), let chipKey = chip.publicKey(reference) else {
             throw CheckFailed.notThisChips
         }
@@ -188,27 +217,20 @@ final class PhoneKeyEngine {
         } catch {
             throw CheckFailed.notThisChips
         }
-        // Before asking for Face ID: is the key locked to this chip at all?
         guard header.chipKey == chipKey.compressedRepresentation else { throw CheckFailed.notThisChips }
-        let expected = PhoneKeyInfo(fingerprint: item.made.fingerprint, savingsKey: item.made.savingsKey)
-        let checked = try await withChipAnswer(reference: reference, oneTimeKey: oneTimeKey, reason: reason) {
+        return ChipLock(reference: reference, oneTimeKey: oneTimeKey)
+    }
+
+    /// Opens the key with Face ID or the passcode. Rust gives back `expected`,
+    /// only if the key opens and gives exactly that. Writes and deletes nothing.
+    private func openWithChip(
+        _ item: StoredPhoneKey, _ lock: ChipLock, expected: PhoneKeyInfo, reason: String
+    ) async throws -> PhoneKeyInfo {
+        try await withChipAnswer(reference: lock.reference, oneTimeKey: lock.oneTimeKey, reason: reason) {
             try checkPhoneKey(
                 locked: item.locked, unlock0: $0, unlock1: $1, unlock2: $2, unlock3: $3, expected: expected
             )
         }
-        // Rust only returns `expected`, but nothing is written as checked
-        // unless it's exactly that.
-        guard checked == expected else { throw CheckFailed.refused }
-        // And only over the same item and chip key that were checked: nothing
-        // changed them while Face ID was asked.
-        guard let now = try store.read(.phoneKey), StoredPhoneKey.decode(now) == item,
-            try store.read(.chipKey) == reference
-        else { throw PhoneKeyOutcome.failed }
-        var ready = item
-        ready.checked = .init(checked)
-        // Only in the item's place: a key forgotten just now isn't put back.
-        try store.replace(.phoneKey, ready.encoded())
-        return PhoneKeyPublicKeys(checked)
     }
 
     /// The one place the chip's answer `Z` exists in Swift.
@@ -217,7 +239,7 @@ final class PhoneKeyEngine {
     /// no reuse, approved with Face ID or the passcode, then given to a new
     /// handle on the chip's key for this one use, and thrown away after. The
     /// approval comes first, so a cancel is LocalAuthentication's own error;
-    /// anything the chip refuses after it is `failed`.
+    /// anything the chip refuses after it is `ChipRefused`.
     ///
     /// `Z` is read from CryptoKit's shared secret as four numbers, big-endian
     /// and in order, and handed to Rust in this scope. It's never copied into
@@ -234,9 +256,13 @@ final class PhoneKeyEngine {
         let secret: SharedSecret
         do {
             try await approvals.approve(context, reason: reason)
-            secret = try chip.agree(reference, with: oneTimeKey, context: context)
         } catch {
             throw Self.outcome(of: error)
+        }
+        do {
+            secret = try chip.agree(reference, with: oneTimeKey, context: context)
+        } catch {
+            throw ChipRefused(error: error)
         }
         return try secret.withUnsafeBytes { bytes in
             guard bytes.count == 32 else { throw PhoneKeyOutcome.failed }
@@ -249,6 +275,42 @@ final class PhoneKeyEngine {
                 )
             } catch is PhoneKeyRefusal {
                 throw CheckFailed.refused
+            }
+        }
+    }
+
+    // MARK: Checking a ready key again
+
+    /// `create`'s check on a key that's already `ready`, for the test app.
+    /// Writes nothing and deletes nothing, whatever the result.
+    func checkAgain(reason: String) async -> CheckAgainOutcome {
+        // LocalAuthentication needs words to show.
+        guard !reason.isEmpty else { return .failed }
+        let found = await look()
+        guard found.state == .ready, let item = found.item else { return .notReady }
+        return await openAgain(item, reason: reason)
+    }
+
+    /// Checks against the item's checked public keys, not the ones it was made
+    /// with. `StoredPhoneKey.decode` refuses an item where they differ; the
+    /// tests pass one here, to show which are used.
+    func openAgain(_ item: StoredPhoneKey, reason: String) async -> CheckAgainOutcome {
+        // Anything wrong before Face ID is asked, a Keychain error too, means
+        // it isn't ready after all.
+        guard let checked = item.checked, let lock = try? chipLock(of: item) else { return .notReady }
+        let expected = PhoneKeyInfo(checked)
+        do {
+            let opened = try await openWithChip(item, lock, expected: expected, reason: reason)
+            return opened == expected ? .opened : .didNotOpen
+        } catch is ChipRefused {
+            return .chipRefused
+        } catch is CheckFailed {
+            return .didNotOpen
+        } catch {
+            switch Self.outcome(of: error) {
+            case .cancelled: return .cancelled
+            case .noPasscode: return .noPasscode
+            default: return .failed
             }
         }
     }
@@ -289,6 +351,7 @@ final class PhoneKeyEngine {
     /// `failed`, never a success.
     static func outcome(of error: Error) -> PhoneKeyOutcome {
         if let outcome = error as? PhoneKeyOutcome { return outcome }
+        if let refused = error as? ChipRefused { return outcome(of: refused.error) }
         let nsError = error as NSError
         guard nsError.domain == LAErrorDomain else { return .failed }
         switch LAError.Code(rawValue: nsError.code) {
@@ -307,6 +370,18 @@ enum CheckFailed: Error {
     /// The chip answered, and the key didn't open, or isn't the one it's meant
     /// to be.
     case refused
+}
+
+/// The chip refused, after Face ID or the passcode was approved. To `create`
+/// it's the same outcome as the error inside; only `checkAgain` tells it apart.
+struct ChipRefused: Error {
+    let error: Error
+}
+
+extension PhoneKeyInfo {
+    init(_ keys: StoredPhoneKey.Keys) {
+        self.init(fingerprint: keys.fingerprint, savingsKey: keys.savingsKey)
+    }
 }
 
 extension PhoneKeyPublicKeys {
