@@ -34,8 +34,11 @@ import sys
 # By package name, as in Cargo.toml. Each is compiled for the phone.
 RELEASE_DEFAULTS = (
     "aead",
+    "aes",
     "base16ct",
     "block-buffer",
+    "block-padding",
+    "cbc",
     "chacha20",
     "chacha20poly1305",
     "cipher",
@@ -64,7 +67,7 @@ RELEASE_DEFAULTS = (
     "wnaf",
     "zeroize",
 )
-OURS = ("satkeep-mobile", "satkeep-savings", "satkeep-backup")
+OURS = ("satkeep-mobile", "satkeep-savings", "satkeep-backup", "satkeep-satochip")
 
 ON = {"on", "yes", "y", "true"}
 OFF = {"off", "no", "n", "false"}

@@ -49,12 +49,12 @@ Three calls, the same shape as `satkeep-ledger`:
 | Crate | Why | Licence |
 | --- | --- | --- |
 | `pcsc` 2.9.0 (+ `pcsc-sys`), only with the feature `card-reader` | Talks to the card reader through the operating system's smart card service (WinSCard on Windows, PC/SC Lite on Linux, CryptoTokenKit on macOS). The standard Rust binding. Linux builds need `libpcsclite-dev`; CI installs it. | MIT |
-| `aes` 0.9.2, `cbc` 0.2.1 (+ `block-padding`) | AES-128-CBC with PKCS#7, which the applet's secure channel uses. RustCrypto's. `aes` 0.9.2 because 0.9.3 and later need Rust 1.89, above the workspace's 1.87. | MIT OR Apache-2.0 |
+| `aes` 0.9.2, `cbc` 0.2.1 (+ `block-padding`) | AES-128-CBC with PKCS#7, which the applet's secure channel uses. RustCrypto's. `aes` 0.9.2 because 0.9.3 and later need Rust 1.89, above the workspace's 1.87. With their `zeroize` feature, so the cipher wipes its expanded key when it's dropped. | MIT OR Apache-2.0 |
 | `getrandom` 0.2 | Random bytes for the channel's session key and IVs, from the operating system. Already in the build. | MIT OR Apache-2.0 |
 | `zeroize` | Wipes the PIN and the channel keys from memory. Already in the build. | MIT OR Apache-2.0 |
 | `rpassword` 7.5.5 (+ `rtoolbox`), in the CLI | Asks for the card's PIN at the terminal without showing it. | Apache-2.0 |
 
-**The card reader is optional.** `Card::connect` and `PcscReader` need the feature `card-reader`, which `satkeep-cli` turns on. It's off by default because `pcsc` is for desktop card readers: on the iPhone, the app will bring its own `Transport`, over NFC, and use the same `Card`, secure channel and checks. CI checks that neither `pcsc` nor the simulated card gets in without being asked for (`.github/scripts/check-phone-crates.sh`).
+**The card reader is optional.** `Card::connect` and `PcscReader` need the feature `card-reader`, which `satkeep-cli` turns on. It's off by default because `pcsc` is for desktop card readers: on the iPhone, [`satkeep-mobile`](../satkeep-mobile/README.md) brings its own `Transport`, over a link the app's Swift gives, and uses the same `Card`, secure channel and checks. It also refuses a card with one PIN try left. CI checks that neither `pcsc` nor the simulated card gets in without being asked for (`.github/scripts/check-phone-crates.sh`).
 
 HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin` and `secp256k1` (libsecp256k1), already in the build, through `bdk_wallet`.
 

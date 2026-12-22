@@ -18,14 +18,25 @@ import re
 import sys
 
 
+def closing_brace(source, inside):
+    """Where the brace opened just before `inside` closes, in Swift with no
+    comments. A class's calls have braces at the start of a line."""
+    depth = 1
+    for token in re.compile(r"\"(?:\\.|[^\"\\\n])*\"|[{}]").finditer(source, inside):
+        depth += {"{": 1, "}": -1}.get(token[0], 0)
+        if depth == 0:
+            return token.start()
+    raise ValueError("a brace that never closes")
+
+
 def swift_calls(source):
     # Comments could hold anything; the declarations are what counts.
     source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
     source = re.sub(r"//[^\n]*", "", source)
     found = []
     # Top-level only: UniFFI writes those at the start of a line. Internal
-    # ones are the phone key's, which internal-phone-key.py made internal:
-    # they're listed with "internal" in front.
+    # ones are the phone key's and the card's, which internal-calls.py made
+    # internal: they're listed with "internal" in front.
     pattern = r"^(?:@\w+(?:\([^)]*\))? +)*(public|open|internal)\s+(?:final\s+)?(\w+) +(\w+)([^{]*)\{"
     for match in re.finditer(pattern, source, flags=re.M):
         access, kind, name, rest = match.groups()
@@ -42,8 +53,14 @@ def swift_calls(source):
             found.append(f"{internal}struct {name} {{ {', '.join(f.strip() for f in fields)} }}")
         elif kind == "enum":
             cases = re.findall(r"^    case (\w+(?:\([^)]*\))?)", body, flags=re.M)
-            cases = [" ".join(c.split()).replace(" )", ")") for c in cases]
+            cases = [" ".join(c.split()).replace("( ", "(").replace(" )", ")") for c in cases]
             found.append(f"{internal}enum {name} {{ {', '.join(cases)} }}")
+        elif kind in ("protocol", "class"):
+            # What Swift can make and Rust calls. Its own calls count too.
+            body = source[match.end() : closing_brace(source, match.end())]
+            calls = re.findall(r"^ *(?:(?:public|open|internal|static|class) )*func (\w+[^\n{]*)", body, flags=re.M)
+            calls = [" ".join(re.sub(r"\)\s*throws\s*->", ") throws ->", c).split()) for c in calls if not c.startswith("uniffi")]
+            found.append(f"{internal}{kind} {name}{' '.join(rest.split())} {{ {', '.join(calls)} }}")
         else:
             found.append(f"{internal}{kind} {name}{' '.join(rest.split())}")
     return found

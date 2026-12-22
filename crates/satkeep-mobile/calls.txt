@@ -1,18 +1,33 @@
 func libraryInfo() -> LibraryInfo
+internal func cardKey(link: CardLink, pin0: UInt64, pin1: UInt64) throws -> CardKey
+internal func cardStatus(link: CardLink) throws -> CardStatus
 internal func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo
 internal func lockedKeyHeader(locked: Data) throws -> LockedKeyHeader
 internal func sealNewPhoneKey(chipKey: Data) throws -> NewPhoneKey
 func savingsAddresses(phone: String, device: String, helper: String, heir: String?, heirDelay: UInt16?) throws -> SavingsAddresses
+internal struct CardAnswer { data: Data, status: UInt16 }
+internal struct CardKey { fingerprint: String, savingsKey: String }
+internal struct CardStatus { version: String, triesLeft: UInt8 }
 struct LibraryInfo { version: String, commit: String }
 internal struct LockedKeyHeader { chipKey: Data, oneTimeKey: Data }
 internal struct NewPhoneKey { locked: Data, info: PhoneKeyInfo }
 internal struct PhoneKeyInfo { fingerprint: String, savingsKey: String }
 struct SavingsAddresses { descriptor: String, receive: [String], change: [String] }
+internal protocol CardLink: AnyObject, Sendable { send(command: Data) throws -> CardAnswer }
+internal class CardLinkImpl: CardLink, @unchecked Sendable { send(command: Data) throws -> CardAnswer }
 enum Refusal { KeyNotReadable(key: SavingsKey), KeyShape(key: SavingsKey), MainnetKey(key: SavingsKey), SameKey(first: SavingsKey, second: SavingsKey), HeirAndDelayMismatch, HeirDelayZero, HeirDelayTooShort, Other }
+internal enum CardLinkError { Moved, Ended }
+internal enum CardRefusal { PinShape, NotSatochip, TooOld, NotSetUp, NoSeed, SecondFactor, Blocked, OneTryLeft, WrongPin(triesLeft: UInt8?), Moved, Ended, BadAnswer, RandomFailed, Other }
 internal enum PhoneKeyRefusal { ChipKeyNotReadable, RandomFailed, LockedKeyNotReadable, LockedKeyVersion, DidNotOpen, KeyDoesNotMatch, Other }
 enum SavingsKey { phone, device, helper, heir }
+symbol uniffi_satkeep_mobile_fn_clone_cardlink
+symbol uniffi_satkeep_mobile_fn_free_cardlink
+symbol uniffi_satkeep_mobile_fn_func_card_key
+symbol uniffi_satkeep_mobile_fn_func_card_status
 symbol uniffi_satkeep_mobile_fn_func_check_phone_key
 symbol uniffi_satkeep_mobile_fn_func_library_info
 symbol uniffi_satkeep_mobile_fn_func_locked_key_header
 symbol uniffi_satkeep_mobile_fn_func_savings_addresses
 symbol uniffi_satkeep_mobile_fn_func_seal_new_phone_key
+symbol uniffi_satkeep_mobile_fn_init_callback_vtable_cardlink
+symbol uniffi_satkeep_mobile_fn_method_cardlink_send

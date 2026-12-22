@@ -91,7 +91,7 @@ The exact descriptors, and the tests for every path, are in [`crates/satkeep-sav
 | [`crates/satkeep-cli`](crates/satkeep-cli/README.md) | `satkeep`, a developer command-line tool for Savings on test networks |
 | [`crates/satkeep-ledger`](crates/satkeep-ledger/README.md) | A Ledger as DEVICE (step 1: approving Savings payments): its key, registering the wallet, signing. Tested against Ledger's emulator; [`docs/ledger-signet.md`](docs/ledger-signet.md) for a real Ledger on signet |
 | [`crates/satkeep-satochip`](crates/satkeep-satochip/README.md) | A Satochip card as DEVICE, over a USB card reader (Savings with and without a beneficiary): its key and ECDSA signing, with Satochip's secure channel ported from its Python client. Tested against a simulated card on regtest, and on signet with a real test card ([`docs/satochip-signet.md`](docs/satochip-signet.md)). Also step 1's findings on the cards, and the probe |
-| [`crates/satkeep-mobile`](crates/satkeep-mobile/README.md) | The two calls the iPhone app makes into `satkeep-savings`, and the Swift package that wraps them. Signet only, no private keys; not run on a real iPhone yet |
+| [`crates/satkeep-mobile`](crates/satkeep-mobile/README.md) | The calls the iPhone app makes into `satkeep-savings` and `satkeep-satochip`, and the Swift package that wraps them. Signet only. The card calls haven't run on a real iPhone yet |
 | [`docs/design.md`](docs/design.md) | Design references: the brand sheet (the visual master), screens, type and color |
 | [`CLAUDE.md`](CLAUDE.md) | Ground rules for anyone (or any AI assistant) working in this repo |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability (privately, through GitHub) |

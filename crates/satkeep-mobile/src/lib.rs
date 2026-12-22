@@ -1,11 +1,15 @@
-//! The calls the Satkeep iPhone app makes into `satkeep-savings`.
+//! The calls the Satkeep iPhone app makes into `satkeep-savings` and
+//! `satkeep-satochip`.
 //!
-//! - It has no rules of its own: every rule is `satkeep-savings`'.
+//! - It has almost no rules of its own: they're those two crates'. The
+//!   phone key's lock is here, and refusing a card with one PIN try left.
 //! - It's fixed to signet. No call takes a network.
 //! - No call takes or returns a private key or a recovery phrase, and no
 //!   refusal repeats what was passed in. The phone key's unlock, `Z`, goes
-//!   in and never comes out (`docs/phone-key-lock.md`).
-//! - No call stores anything, uses the network or writes a log.
+//!   in and never comes out (`docs/phone-key-lock.md`), and so does a card's
+//!   PIN.
+//! - No call stores anything, uses the network or writes a log. The card
+//!   calls send commands to a card, over a link that Swift gives.
 //!
 //! The list of calls is agreed before any code, and CI fails if what this
 //! crate offers differs from it. See the README.
@@ -18,7 +22,10 @@ use satkeep_savings::miniscript::Descriptor;
 use satkeep_savings::miniscript::descriptor::DescriptorPublicKey;
 use satkeep_savings::{Delays, Error, Role, SavingsKeys, SavingsPolicy};
 
+mod card;
 mod phone_key;
+
+pub use card::{CardAnswer, CardKey, CardLink, CardLinkError, CardRefusal, CardStatus, card_key, card_status};
 
 uniffi::setup_scaffolding!();
 

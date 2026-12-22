@@ -38,11 +38,23 @@ codegen-units = 1
 overflow-checks = false
 debug-assertions = false
 
+[profile.phone.package.aes]
+overflow-checks = false
+debug-assertions = false
+
 [profile.phone.package.base16ct]
 overflow-checks = false
 debug-assertions = false
 
 [profile.phone.package.block-buffer]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.block-padding]
+overflow-checks = false
+debug-assertions = false
+
+[profile.phone.package.cbc]
 overflow-checks = false
 debug-assertions = false
 

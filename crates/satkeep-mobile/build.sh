@@ -61,8 +61,8 @@ mkdir -p swift/build/headers "$package/Generated" "$package/Resources"
 # From the built library itself, so the Swift matches what's in it.
 cargo run -p satkeep-mobile-bindgen --locked -- generate --no-format --language swift --out-dir swift/build/generated "$(library "$mac")"
 mv swift/build/generated/satkeep_mobile.swift "$package/Generated/"
-# Only the package's own SatkeepPhoneKey may call the phone key's Rust calls.
-./internal-phone-key.py "$package/Generated/satkeep_mobile.swift"
+# Only the package itself may call the phone key's and the card's Rust calls.
+./internal-calls.py "$package/Generated/satkeep_mobile.swift"
 mv swift/build/generated/satkeep_mobileFFI.h swift/build/headers/
 mv swift/build/generated/satkeep_mobileFFI.modulemap swift/build/headers/module.modulemap
 rmdir swift/build/generated
