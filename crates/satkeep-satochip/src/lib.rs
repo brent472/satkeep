@@ -7,6 +7,16 @@
 //! version of Savings with a beneficiary (unused) needs Schnorr, which these
 //! cards don't have, so it's refused. See this crate's README.
 //!
+//! The commands sent to the card are ported from pysatochip 0.18.10's
+//! `CardConnector.py` (`card_select`, `card_get_status`,
+//! `card_verify_PIN_simple`, `card_bip32_get_authentikey`,
+//! `card_bip32_get_extendedkey`, `card_bip32_get_xpub` and
+//! `card_sign_transaction_hash`).
+//!
+//! Licence: pysatochip is Satochip's, published under LGPL-3.0. How this
+//! ported code is licensed is being settled with Satochip (this crate's
+//! README, "Where the code comes from").
+//!
 //! In three steps:
 //!
 //! 1. `Card::connect` (feature `card-reader`, over PC/SC) finds the card on a

@@ -37,6 +37,8 @@ Three calls, the same shape as `satkeep-ledger`:
 | `src/response.rs`: the card's signed keys | `parse_initiate_secure_channel`, `parse_bip32_get_authentikey`, `parse_bip32_get_extendedkey`, `get_pubkey_from_signature` (`CardDataParser.py`) |
 | `src/lib.rs`: the commands | `card_select`, `card_get_status`, `card_verify_PIN_simple`, `card_bip32_get_authentikey`, `card_bip32_get_extendedkey`, `card_bip32_get_xpub`, `card_sign_transaction_hash` |
 
+**Licence of the ported code: being settled.** `src/channel.rs`, `src/response.rs` and the card commands in `src/lib.rs` are ported from [pysatochip](https://github.com/Toporin/pysatochip) 0.18.10, which Satochip publishes under LGPL-3.0. This repository's licence is MIT. How the ported code is licensed is being settled with Satochip. Until it is, it isn't published in the iPhone library.
+
 - **The secure channel:** ECDH on secp256k1 (the x-coordinate of the shared point), HMAC-SHA1 for the AES-128 key (`"sc_key"`) and the MAC key (`"sc_mac"`), AES-128-CBC with PKCS#7 under an IV of 12 random bytes and an odd counter, and HMAC-SHA1 over each command. If the card has lost the channel (`0x9C20` to `0x9C23`), it's opened again and the command sent again, once, as pysatochip does.
 - **Recovering a key from the card's answer:** the card sends an x-coordinate and a signature by that key. pysatochip recovers the key from the signature and keeps the one with that x. Here the two keys with that x are tried, and the one whose signature checks is kept: the same answer, using signature checks only.
 - **Checked against pysatochip itself:** `probe/make_vectors.py` runs pysatochip's channel and parsers on fixed inputs, and `src/vectors.rs` holds what they produced. The unit tests check the port gives the same session keys, the same encrypted commands, the same decrypted answers and the same keys. The scalars there are made up (`0x11…` and so on) and never used for bitcoin.
@@ -153,22 +155,18 @@ $null = & $bcli -regtest generatetoaddress 100 $burn
 & $tf broadcast --psbt pay1.psbt                         # refused: one approval isn't enough
 & $tf sign --psbt pay1.psbt --key-file $keys\phone.key   # answer y
 & $tf broadcast --psbt pay1.psbt                         # sent
-
-# 5. One wrong PIN: refused, nothing signed. Then the right one gives the try back.
-& $tf send --to $burn --amount 1 --out pay2.psbt
-& $tf sign --psbt pay2.psbt --card                       # answer y, type a WRONG PIN: "4 tries left"
-& $tf sign --psbt pay2.psbt --card                       # answer y, type the right PIN: signed
 ```
 
-**Send back** the output of steps 1, 4 and 5. It holds public keys, amounts and txids, and nothing secret. Step 1's key should be the one step 1 of the findings recorded (`02fafef8…` at `m/87'/1'/0'`); I'll check it against the `tpub`.
+**Send back** the output of steps 1 and 4. It holds public keys, amounts and txids, and nothing secret. Step 1's key should be the one step 1 of the findings recorded (`02fafef8…` at `m/87'/1'/0'`); I'll check it against the `tpub`.
 
 - **"No card reader found" or "no Satochip found":** plug the reader in, or put the card on it.
 - **"in use by another program":** close Satochip-Utils or anything else using the reader.
-- **Don't type a wrong PIN more than once.** Five wrong PINs in a row lock the card for good.
+- **Never type a wrong PIN on purpose.** That's the standing rule for this card (22 December 2026): five wrong PINs in a row lock it for good. That a wrong PIN is refused is tested on the simulated card.
+- **If the card ever shows fewer than 5 tries left, stop,** and tell the reviewer before typing a PIN. The probe's `status` shows the tries before it asks for one.
 
 #### Result: passed on the test card, on regtest (16 December 2026)
 
-Brent ran the steps above on `2f2817b2` (applet v0.12-0.5), with a local regtest node.
+Brent ran the steps above on `2f2817b2` (applet v0.12-0.5), with a local regtest node. Step 5, one wrong PIN on purpose, was in the steps then. It has been removed, and isn't to be repeated on this card.
 
 | Step | What happened |
 | --- | --- |
