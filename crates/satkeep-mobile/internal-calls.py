@@ -72,7 +72,7 @@ def clear_inside(source, name):
     start = source.index(f"\ninternal class {name}")
     end = closing_brace(source, start)
     body = re.sub(r"^#if swift\(>=5\.8\)\n +@_documentation\(visibility: private\)\n#endif\n", "", source[start:end], flags=re.M)
-    body = re.sub(r"^((?: +|\t)*(?:required +)?)(?:public|open) +", r"\1", body, flags=re.M)
+    body = re.sub(r"^([ \t]*(?:required +)?)(?:public|open) +", r"\1", body, flags=re.M)
     if left := re.search(r"\b(?:public|open)\s+\w+|@_documentation", re.sub(r"//[^\n]*", "", body)):
         raise ValueError(f"{name} still has {left[0]!r} in it")
     return source[:start] + body + source[end:]
