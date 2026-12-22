@@ -9,7 +9,6 @@ It takes about two hours, mostly waiting for eight confirmations.
 - **Savings with no beneficiary:**
   - the card alone is refused;
   - the card plus PHONE pays;
-  - one wrong PIN signs nothing;
   - the card plus HELPER pays.
 - **Adding a beneficiary:** the card approves the move, with PHONE.
 - **Savings with a beneficiary:**
@@ -20,6 +19,8 @@ It takes about two hours, mostly waiting for eight confirmations.
 
 ## Results
 
+**Step 6 then had one wrong PIN on purpose. It has been removed from the steps, and isn't to be repeated** ("Three rules", rule 2). Its result stays here as a record.
+
 **Passed on 19 December 2026,** in the afternoon. Every step worked, with the test card `2f2817b2` (applet v0.12-0.5) on the USB reader, `satkeep` from main at `8aed795`, and a pruned Bitcoin Core 31.1 signet node on Windows.
 
 | Step | What | Approved by | Block | Network fee | Transaction |
@@ -27,7 +28,7 @@ It takes about two hours, mostly waiting for eight confirmations.
 | 4 | Funding, from a public faucet: output 701, 253,047 sats | the faucet | 335,934 | — | [`b71bff56…d1e84`](https://mempool.space/signet/tx/b71bff563554b9ee99ae720a58f02bcb40ee77dc60e25f4589693e29e30d1e84) |
 | 5 | The card alone: refused by `broadcast`; nothing sent | card | — | — | — |
 | 5 | Savings with no beneficiary pays 1,000 sats to the faucet | card + PHONE | 335,936 | 402 sats (201 vB) | [`dbd356a4…8921a`](https://mempool.space/signet/tx/dbd356a4c60da8b80c89f6045057b592c1af9a3275a8d797483be517daa8921a) |
-| 6 | One wrong PIN: refused; nothing signed | — | — | — | — |
+| 6 | One wrong PIN, not to be repeated: refused; nothing signed | — | — | — | — |
 | 6 | Savings with no beneficiary pays 1,000 sats to the faucet | card + HELPER | 335,937 | 402 sats (201 vB) | [`80c7e147…93f0a`](https://mempool.space/signet/tx/80c7e147ffd79297259e080895cb120b2fd1dc4fd8d1aa30ce1d92e2aa393f0a) |
 | 8 | The move to the wallet with HEIR: everything, 249,927 sats, in one payment | card + PHONE | 335,939 | 316 sats (158 vB) | [`4195e29f…038a0`](https://mempool.space/signet/tx/4195e29fdae91713daf9ff736b47b9681b690fb8d46f4f9eb5bfd5d7e35038a0) |
 | 9 | The wallet with HEIR pays 1,000 sats to the faucet | card + PHONE | 335,941 | 417 sats (209 vB) | [`38ba2ae4…8bb4d`](https://mempool.space/signet/tx/38ba2ae47997884426fb69b9639f98b7d304d7db18041241d5ee884ad1a8bb4d) |
@@ -49,7 +50,7 @@ It takes about two hours, mostly waiting for eight confirmations.
 **Seen on screen.** These are from Brent's screenshots and notes, and can't be checked on the chain:
 - **Before the run:** the probe showed card `2f2817b2` with 5 PIN tries left. The authenticity check was skipped.
 - **Step 5,** with only the card's signature: `error: not enough keys have approved this payment`.
-- **Step 6,** the one deliberate wrong PIN: `error: wrong PIN; nothing was signed. 4 tries left before the card blocks its PIN for good.` The right PIN then added the signature.
+- **Step 6,** the one deliberate wrong PIN, not to be repeated: `error: wrong PIN; nothing was signed. 4 tries left before the card blocks its PIN for good.` The right PIN then added the signature.
 - **Step 8:** "Move to approve" showed HEIR's key (`401a92d0`), the 12-block delay, and the address from step 7.
 - **After step 11,** `balance` showed one coin, 0.00246762 BTC, with "heir path opens in 12 blocks". That's what it says before the check-in's first confirmation; with one, it says 11.
 
@@ -76,9 +77,9 @@ wsh(or_d(multi(2,[ed796112/87'/1'/0']tpubDCaPHmeCu9NY738PKhCcXjygTtZvA53d9uWzJPm
 **1. Only the test card goes near the reader.** Put your other two cards away, in another room or a drawer, before you plug the reader in. Satkeep uses whichever Satochip it finds, and typing the test PIN on one of your own cards would use up one of *its* tries.
 
 **2. Five wrong PINs in a row lock the card for good.** Nothing can unlock it.
-- This guide has **one** deliberate wrong PIN, in step 6. Never type another on purpose.
-- The right PIN gives the tries back. If you mistype, the tool says how many are left. Run the same command again and type the right PIN slowly.
-- **Stop if the tool ever says 3 tries left or fewer,** or if you aren't sure of the PIN. Tell me before typing anything more.
+- **Never type a wrong PIN on purpose.** That's the standing rule for this card (22 December 2026). That a wrong PIN is refused is tested on the simulated card.
+- **If the card ever shows fewer than 5 tries left, stop,** and tell the reviewer before typing a PIN. That includes a mistype: the tool then says how many are left.
+- Stop too if you aren't sure of the PIN.
 
 **3. The PIN goes in one place only:** the prompt `Card PIN (not shown):`. Nothing appears as you type, not even dots. That's normal.
 - **`Approve? (y/N)` comes first, and that one does show what you type.** Answer it with `y` and Enter, and wait for the PIN prompt.
@@ -241,19 +242,11 @@ $run = "$env:USERPROFILE\.satkeep\signet-card"
    & $sk --wallet-dir "$run\savings" broadcast --psbt "$run\1-card-phone.psbt"
    ```
    **Copy the transaction ID,** and wait for a confirmation.
-6. **One wrong PIN, then the card plus HELPER pays.** Prepare the payment:
+6. **The card plus HELPER pays.** Prepare the payment:
    ```powershell
    & $sk --wallet-dir "$run\savings" send --to $faucet --amount 0.00001 --out "$run\2-card-helper.psbt"
    ```
-   **The one deliberate wrong PIN.** If you've already mistyped the PIN since step 1, you've seen this: skip it, and go straight to the right PIN below.
-
-   Answer `y`, then type something **4 to 16 characters long that isn't your PIN:**
-   ```powershell
-   & $sk --wallet-dir "$run\savings" sign --psbt "$run\2-card-helper.psbt" --card
-   ```
-   It must say "wrong PIN; nothing was signed. **4 tries left** before the card blocks its PIN for good." **Take a screenshot.** If it says any other number, stop and tell me.
-
-   **Now the right PIN, straight away,** which gives the try back. It's the same command:
+   The card approves first. Answer `y`, then type the PIN:
    ```powershell
    & $sk --wallet-dir "$run\savings" sign --psbt "$run\2-card-helper.psbt" --card
    ```
@@ -387,7 +380,6 @@ $run = "$env:USERPROFILE\.satkeep\signet-card"
 - **Screenshots:**
   - the probe's card ID (before you start, 8);
   - the card alone refused (step 5);
-  - the wrong PIN (step 6);
   - the version you built (before you start, 4);
   - anything that differed from what's written here.
 
