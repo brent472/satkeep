@@ -42,7 +42,7 @@ Three calls, the same shape as `satkeep-ledger`:
 - **The secure channel:** ECDH on secp256k1 (the x-coordinate of the shared point), HMAC-SHA1 for the AES-128 key (`"sc_key"`) and the MAC key (`"sc_mac"`), AES-128-CBC with PKCS#7 under an IV of 12 random bytes and an odd counter, and HMAC-SHA1 over each command. If the card has lost the channel (`0x9C20` to `0x9C23`), it's opened again and the command sent again, once, as pysatochip does. **Two things are stricter than pysatochip** (22 December 2026): the PIN is never sent again, and every channel must be signed by the card's identity key, which pysatochip treats as optional.
 - **Recovering a key from the card's answer:** the card sends an x-coordinate and a signature by that key. pysatochip recovers the key from the signature and keeps the one with that x. Here the two keys with that x are tried, and the one whose signature checks is kept: the same answer, using signature checks only.
 - **Checked against pysatochip itself:** `probe/make_vectors.py` runs pysatochip's channel and parsers on fixed inputs, and `src/vectors.rs` holds what they produced. The unit tests check the port gives the same session keys, the same encrypted commands, the same decrypted answers and the same keys. The scalars there are made up (`0x11…` and so on) and never used for bitcoin.
-- **Left out:** 2FA, imported key slots, Schnorr and Taproot, seed import and setup (the probe does those), the authenticity certificate (still pending for the test card, see step 1), and the old applets' `0x74`/`0x75` speed-ups.
+- **Left out:** 2FA, imported key slots, Schnorr and Taproot, seed import and setup (the probe does those), the authenticity certificate (Satochip's own library checked it on the test card, and it passed: step 1; Satkeep doesn't check it), and the old applets' `0x74`/`0x75` speed-ups.
 
 ### Dependencies
 
@@ -81,7 +81,7 @@ HMAC-SHA1, SHA-256, ECDH and ECDSA come from `bitcoin` and `secp256k1` (libsecp2
 - **Check-ins and moves** are signed like any other payment: the CLI's own checks (`check_checkin`, `check_move`, the fee ceiling) run before the payment is shown, and the card signs as DEVICE.
 - **The card has no screen,** so the approval is on the computer (`Approve? (y/N)`), and the card trusts whatever the computer sends once its PIN is in. A computer that's been taken over can get the card to sign a payment of its own choosing. Moving Savings still takes a second key, but that key may be on the same computer or phone: see [What the card can't do](#what-the-card-cant-do-part-a-step-6).
 - **The card's answers aren't authenticated by the channel:** the applet sends no MAC on its answers. So no answer is trusted for what it says. The status words and the first status read aren't even encrypted. An answer doesn't say which path it's for either, so `public_key` refuses the same key for two paths: otherwise an earlier answer, given again by something between the card and Satkeep, could pass the master key off as DEVICE's. Every key the card gives is checked against its authentikey's signature (as pysatochip does) and against the key the wallet expects, and every signature against DEVICE's key, before anything is kept.
-- **The channel isn't tied to a genuine Satochip yet.** The authentikey is read from the card itself, and must have signed every channel used, the one that carried the PIN included. That can be checked only after the PIN is sent. The applet always signs (its source, tag `v0.12`, `InitiateSecureChannel`). Not yet rerun on the real test card since that became required. Checking it against Satochip's certificate (authenticity) is pending on the test card (step 1). For signing it doesn't matter much: a card that isn't DEVICE can't make DEVICE's signatures. It does matter when the card's key is read to make a wallet: a fake card, or something between Satkeep and the real one that plays a fake card from the start, could give its own key as DEVICE's. It could also learn the PIN.
+- **The channel isn't tied to a genuine Satochip yet.** The authentikey is read from the card itself, and must have signed every channel used, the one that carried the PIN included. That can be checked only after the PIN is sent. The applet always signs (its source, tag `v0.12`, `InitiateSecureChannel`). The real test card passes with that required ([22 December 2026](#result-the-stricter-channel-passed-on-the-test-card-22-december-2026)). Satkeep doesn't check it against Satochip's certificate (authenticity) yet. For signing it doesn't matter much: a card that isn't DEVICE can't make DEVICE's signatures. It does matter when the card's key is read to make a wallet: a fake card, or something between Satkeep and the real one that plays a fake card from the start, could give its own key as DEVICE's. It could also learn the PIN.
 - **PIN:** 4 to 16 characters, as the applet requires. Satkeep refuses anything else before sending it, so it can't cost a try. It's typed unseen (`rpassword`), or read from standard input with `--pin-stdin` (for tests), never taken as an argument, never printed or logged, and wiped from memory once sent.
 - **Exclusive access:** the reader is held for `satkeep` alone while it runs, so no other program can send the card commands mid-payment.
 - **Applet 0.12 or newer,** and 2FA off (Satochip's setup leaves it off).
@@ -185,6 +185,20 @@ So on the real card, as in the simulated tests:
 
 The PIN was typed only at `satkeep`'s prompt, and nothing above is secret. Signet with the card is Part A, step 5, done on 19 December 2026: [`docs/satochip-signet.md`](../../docs/satochip-signet.md).
 
+#### Result: the stricter channel, passed on the test card (22 December 2026)
+
+Since #73, Satkeep refuses a card that hasn't signed every secure channel used, and never sends the PIN twice. That had only been tested on the simulated card. Brent ran `card-key` on `2f2817b2` with it before the merge, at about 17:18 Denver time, with `satkeep` built from `85dcb2d`.
+
+| Step | What happened |
+| --- | --- |
+| The probe's `status`, before | Card `2f2817b2`, applet v0.12-0.5, set up, seeded, 2FA off. **PIN tries left: 5.** PUK tries left: 1. Authenticity skipped |
+| `card-key`, with the right PIN | ✅ No error. The key is, character for character, the one the card gave on 16 December (`-ceq` said `True`) |
+| The probe's `status`, after | ✅ **PIN tries left: 5.** The right PIN was typed here too, so the authenticity check ran, and passed ("Authenticity", below) |
+
+So the real card signs its channel, as the applet's source says, and the stricter checks accept it. The right PIN was typed twice in all, and no wrong one. Nothing was signed, and no payment was made.
+
+**Not covered:** signing a payment since the change, which uses the same unlocking, and anything over NFC.
+
 ## Step 1: findings
 
 Step 1 answered four questions before any signing code depended on the card:
@@ -262,11 +276,12 @@ What Satochip told Brent in reply to gate 0 of the upgrade plan. **These are Sat
 - A chain that validates only against pysatochip's test CA is reported as a failure.
 - It's available from applet v0.12. The certificate survives a factory reset.
 
-**On the card** (`2f2817b2`): **not checked yet.**
+**On the card** (`2f2817b2`): **it passes** (22 December 2026).
 - **Fresh:** the check failed with `0x9C04`, "setup not done". On v0.12, a card that isn't set up doesn't export its certificate.
 - **After setup:** `status` crashed with `PinRequiredError` in `card_verify_authenticity`, at the certificate export. On v0.12, a set-up card wants the PIN before it exports its certificate.
 - **The fix:** `status` now asks for the PIN first, on a set-up card. The PIN isn't shown, and pressing Enter skips the check, since a wrong PIN uses a try. It reports any error instead of crashing.
-- **Pending:** Brent's rerun of `status` on the set-up test card.
+- **The rerun:** with the right PIN, the probe said `Authenticity: PASSES`. So all three checks above passed, against Satochip's own root CA, not its test one. The probe's lines name each certificate's issuer: `Toporin Personalization Root CA 1` for the CA and the sub-CA, and `Satochip Personalization SubCA 1` for the card.
+- **What it doesn't show:** this was pysatochip's check, on the PC. Satkeep doesn't make it, so it would still accept a fake card. And on a set-up v0.12 card it needs the PIN first, so it can't protect the PIN from a fake one.
 
 ##### Common to both
 
