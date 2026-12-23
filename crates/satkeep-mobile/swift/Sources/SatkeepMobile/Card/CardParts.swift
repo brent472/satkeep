@@ -267,10 +267,9 @@ protocol Presence {
         }
 
         func settle() async {
-            let isBetween = await MainActor.run { UIApplication.shared.applicationState == .inactive }
-            guard isBetween else { return }
             await FirstNotification.of(
-                [UIApplication.didBecomeActiveNotification, UIApplication.didEnterBackgroundNotification], within: 5)
+                [UIApplication.didBecomeActiveNotification, UIApplication.didEnterBackgroundNotification], within: 5,
+                unless: { UIApplication.shared.applicationState != .inactive })
         }
 
         func watch(_ left: @escaping () -> Void) -> () -> Void {
@@ -281,20 +280,32 @@ protocol Presence {
         }
     }
 
-    /// Waits for the first of some notifications, or for a time to pass.
+    /// Waits for the first of some notifications, or for a time to pass. Not at
+    /// all if `isSettled`, which is asked once it's listening, so nothing is
+    /// missed in between.
     final class FirstNotification: @unchecked Sendable {
         private let lock = NSLock()
         private var waiting: CheckedContinuation<Void, Never>?
         private var watchers: [NSObjectProtocol] = []
 
-        static func of(_ names: [Notification.Name], within seconds: Double) async {
+        static func of(
+            _ names: [Notification.Name], within seconds: Double,
+            unless isSettled: @escaping @MainActor () -> Bool = { false }
+        ) async {
             let first = FirstNotification()
-            await withCheckedContinuation { continuation in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 first.lock.withLock { first.waiting = continuation }
                 let watchers = names.map {
                     NotificationCenter.default.addObserver(forName: $0, object: nil, queue: nil) { _ in first.finish() }
                 }
-                first.lock.withLock { first.watchers = watchers }
+                let isOver = first.lock.withLock { () -> Bool in
+                    first.watchers = watchers
+                    return first.waiting == nil
+                }
+                if isOver { first.finish() }
+                Task { @MainActor in
+                    if isSettled() { first.finish() }
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { first.finish() }
             }
         }

@@ -72,7 +72,7 @@
             XCTAssertEqual(ordinary(with: "9").text, "9")
         }
 
-        func testSeveralDigitsAtOnceEmptyIt() throws {
+        func testSeveralDigitsAtOnceAreRefused() throws {
             for text in ["34", "3456", "123456"] {
                 let ways: [(PinTextField) throws -> Void] = [
                     { self.press(text, into: $0) },
@@ -86,7 +86,7 @@
                     let field = typed("1234")
                     try way(field)
                     XCTAssertFalse(field.isReady)
-                    XCTAssertEqual(field.text, "")
+                    XCTAssertEqual(field.text, "00000")
                     XCTAssertEqual(contents(field), "")
                 }
                 XCTAssertEqual(ordinary(with: text).text, text)
@@ -108,20 +108,53 @@
         }
 
         /// A key press left out would make another PIN, and sending it would
-        /// use up a try. So the field is emptied, and isn't ready.
+        /// use up a try. So the digits are gone, and the field isn't ready.
         func testAKeyPressIsNeverLeftOut() {
             for text in ["a", " ", "\n", "-", ".", "٣", "３", "½", "🙂"] {
                 let field = typed("1234")
                 press(text, into: field)
                 XCTAssertFalse(field.isReady)
                 XCTAssertEqual(contents(field), "")
-                XCTAssertEqual(ordinary(with: text).text, text)
             }
+            XCTAssertEqual(ordinary(with: "a").text, "a")
             XCTAssertEqual(contents(typed("1234567890123456")), "1234567890123456")
             XCTAssertEqual(contents(typed("12345678901234567")), "")
         }
 
-        func testAChangeAnywhereButTheEndEmptiesIt() {
+        /// An 8-digit PIN with a slip in it, typed to the end without looking:
+        /// the last 4 digits aren't taken for a PIN.
+        func testTypingOnAfterASlipIsNeverReady() {
+            let field = typed("1234")
+            press("a", into: field)
+            for digit in "56789012345678" {
+                press(String(digit), into: field)
+                XCTAssertFalse(field.isReady)
+            }
+            XCTAssertEqual(field.text?.count, 16)
+            // Deleting some of it isn't enough.
+            for left in stride(from: 15, through: 1, by: -1) {
+                press("", into: field, at: NSRange(location: left, length: 1))
+                XCTAssertEqual(field.text?.count, left)
+                XCTAssertFalse(field.isReady)
+            }
+            press("9", into: field)
+            XCTAssertFalse(field.isReady)
+            // Deleting all of it is, and so is typing over all of it.
+            press("", into: field, at: NSRange(location: 0, length: 2))
+            XCTAssertEqual(field.text, "")
+            "4321".forEach { press(String($0), into: field) }
+            XCTAssertTrue(field.isReady)
+            press("a", into: field)
+            press("9", into: field, at: NSRange(location: 0, length: 5))
+            XCTAssertEqual(contents(field), "9")
+            // And taking a refused PIN gives none, and starts again.
+            press("a", into: field)
+            XCTAssertEqual(contents(field), "")
+            "4321".forEach { press(String($0), into: field) }
+            XCTAssertEqual(contents(field), "4321")
+        }
+
+        func testAChangeAnywhereButTheEndIsRefused() {
             for range in [(0, 0), (2, 0), (1, 1), (0, 3), (5, 0), (-1, 0), (3, 9), (NSNotFound, 0)] {
                 let field = typed("1234")
                 // The field's own rule. Not through `press`: some of these
@@ -300,6 +333,10 @@
             XCTAssertLessThan(Date().timeIntervalSince(started), 30)
             // And not for ever.
             await FirstNotification.of([Notification.Name("satkeep.test.never")], within: 0.1)
+            // Nor at all, if there's nothing to wait for.
+            let again = Date()
+            await FirstNotification.of([Notification.Name("satkeep.test.never")], within: 60, unless: { true })
+            XCTAssertLessThan(Date().timeIntervalSince(again), 30)
         }
 
         // MARK: Core NFC

@@ -31,7 +31,7 @@ final class CardEngine: @unchecked Sendable {
         defer { pin.wipe() }
         // Rust checks it too, but only once a card is there.
         guard pin.count >= PinNumbers.shortest else { throw CardFailure(.pinShape) }
-        let key = try await read(words) { [calls] link in
+        let key = try await read(words, over: pin.wipe) { [calls] link in
             guard let numbers = pin.take() else { throw CardFailure(.failed) }
             return try calls.key(link, numbers.0, numbers.1)
         }
@@ -45,8 +45,11 @@ final class CardEngine: @unchecked Sendable {
         return CardCheck(version: status.version, triesLeft: status.triesLeft)
     }
 
-    /// One session, one card, one call to Rust.
-    private func read<T>(_ words: CardWords, _ call: @escaping (CardLink) throws -> T) async throws -> T {
+    /// One session, one card, one call to Rust. `over` is called as soon as the
+    /// session has its result.
+    private func read<T>(
+        _ words: CardWords, over: () -> Void = {}, _ call: @escaping (CardLink) throws -> T
+    ) async throws -> T {
         guard reader.isAvailable else { throw CardFailure(.noNfc) }
         let reading = CardReading(session: reader.newSession(), words: words, call: call)
         // Watched from before the first look, so leaving is never missed.
@@ -54,6 +57,7 @@ final class CardEngine: @unchecked Sendable {
         defer { stopWatching() }
         if await presence.isAway() { reading.leave() }
         let result = await reading.result()
+        over()
         // Leaving wins, even if the key was already read, or iOS ended the
         // session first because of it: on the way out, Satkeep is inactive for
         // a moment before it's in the background.

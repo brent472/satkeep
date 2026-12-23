@@ -48,6 +48,10 @@
         private var numbers = PinNumbers()
         private let typing = PinTyping()
         private(set) var isReady = false
+        /// After a key press the field couldn't take: how many dots it shows,
+        /// with no digits behind them. 0 when there's been none.
+        private var refused = 0
+        private var shown: Int { refused > 0 ? refused : numbers.count }
         var readyChanged: (Bool) -> Void = { _ in }
 
         init() {
@@ -92,23 +96,31 @@
         /// (The range may be all of it, as when iOS opens a password field
         /// again.)
         ///
-        /// Anything else empties the field. If one key press were just left
-        /// out, the rest would look like the whole PIN, and sending it would
-        /// use up one of the card's tries. An empty field is something the
-        /// owner notices.
+        /// Anything else is refused, and so is the whole PIN: its digits are
+        /// wiped, and the field isn't ready again until every dot is deleted.
+        /// If one key press were just left out, or the field just emptied, what
+        /// the owner types next would look like the whole PIN, and sending it
+        /// would use up one of the card's tries.
         func edit(_ range: NSRange, _ string: String) {
             guard range.length > 0 || !string.isEmpty else { return }
-            if !change(range, string) { numbers.wipe() }
+            if !change(range, string) {
+                refused = min(max(shown + (string.isEmpty ? 0 : 1), 1), PinNumbers.longest)
+                numbers.wipe()
+            }
             redraw()
         }
 
         private func change(_ range: NSRange, _ string: String) -> Bool {
-            let count = numbers.count
-            guard range.location >= 0, range.location <= count, range.length == count - range.location else {
+            guard range.location >= 0, range.location <= shown, range.length == shown - range.location else {
                 return false
             }
-            numbers.removeLast(range.length)
+            if refused > 0 {
+                refused = range.location
+            } else {
+                numbers.removeLast(range.length)
+            }
             if string.isEmpty { return true }
+            if refused > 0 { return false }
             // One digit, so nothing can put a whole PIN in at once.
             let bytes = Array(string.utf8)
             return bytes.count == 1 && numbers.append(bytes[0])
@@ -119,6 +131,7 @@
         func takeNumbers() -> PinNumbers {
             let taken = numbers
             numbers = PinNumbers()
+            refused = 0
             redraw()
             resignFirstResponder()
             return taken
@@ -130,10 +143,9 @@
 
         /// Makes the text the right number of stand-ins, whatever got into it.
         private func redraw() {
-            let count = numbers.count
-            super.text = String(repeating: "0", count: count)
+            super.text = String(repeating: "0", count: shown)
             moveCursorToEnd()
-            let ready = count >= PinNumbers.shortest
+            let ready = refused == 0 && numbers.count >= PinNumbers.shortest
             if ready != isReady {
                 isReady = ready
                 readyChanged(ready)
@@ -167,7 +179,7 @@
         }
 
         override func insertText(_ text: String) {
-            edit(NSRange(location: numbers.count, length: 0), text)
+            edit(NSRange(location: shown, length: 0), text)
         }
 
         override func replace(_ range: UITextRange, withText text: String) {
@@ -222,7 +234,7 @@
     }
 
     extension PinTextField: CustomReflectable {
-        /// Printing it, or looking inside it, shows nothing.
+        /// Printing it, or looking inside it, shows no digits.
         nonisolated var customMirror: Mirror {
             Mirror(self, children: [:], ancestorRepresentation: .suppressed)
         }

@@ -96,9 +96,11 @@ CARD_MEMBERS = {
 MADE_BY_SWIFT = {
     "==(_:_:)", "!=(_:_:)", "hash(into:)", "hashValue", "init(rawValue:)", "rawValue", "RawValue", "localizedDescription",
 }
-# The usual ways to log or print, by name, called or not.
+# The usual ways to log or print, by name, called or not. Also the ones that put
+# a message in a crash report, and iOS's clipboard and settings.
 LOGS = re.compile(
     r"\b(?:print|debugPrint|dump|NSLogv?|os_log|os_signpost|OSSignposter|Logger|OSLog|OSLogStore|syslog|vsyslog|puts|fputs"
+    r"|fatalError|precondition|preconditionFailure|assert|assertionFailure|UIPasteboard|UserDefaults|CFShow|putchar"
     r"|fwrite|printf|fprintf|vprintf|vfprintf|dprintf|FileHandle|stdout|stderr|STDOUT_FILENO|STDERR_FILENO)\b"
     r"|\bimport\s+(?:\w+\s+)?(?:os|OSLog)\b")
 # What UniFFI hides from documentation: its conversions, and their members.
@@ -424,6 +426,8 @@ SOURCE_TESTS = {
     "print, after a web address": 'let u = "https://x"; print(command)',
     "print, inside text": 'let u = "\\(print(command))"',
     "the error stream": "FileHandle.standardError.write(command)",
+    "a crash with a message": 'fatalError("\\(command)")',
+    "the clipboard": "UIPasteboard.general.string = text",
     "the error stream, in C": "fwrite(bytes, 1, 4, stderr)",
     "a hidden public call": "@_documentation(visibility: private)\npublic func z() -> Data { z }",
 }
