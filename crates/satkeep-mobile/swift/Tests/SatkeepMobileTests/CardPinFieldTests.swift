@@ -294,8 +294,9 @@
                     XCTAssertEqual(view.needsClearing, $0)
                     XCTAssertFalse(view.isReady)
                 }
+                var ready: [Bool] = []
                 view.onReadyChange = { [unowned view] in
-                    XCTAssertFalse($0)
+                    ready.append($0)
                     XCTAssertTrue(view.needsClearing)
                 }
                 press("a", into: view.field)
@@ -309,6 +310,8 @@
                 press("", into: view.field, at: NSRange(location: 0, length: 1))
                 XCTAssertFalse(view.needsClearing)
                 XCTAssertEqual(told, [true, false])
+                // It was ready only if there were 4 digits before the slip.
+                XCTAssertEqual(ready, before.count >= 4 ? [false] : [])
                 view.onReadyChange = nil
                 "4321".forEach { press(String($0), into: view.field) }
                 XCTAssertTrue(view.isReady)
@@ -343,10 +346,13 @@
                 let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
                 let view = CardPinField()
                 window.addSubview(view)
+                var told: [Bool] = []
+                view.onNeedsClearingChange = { told.append($0) }
                 press("a", into: view.field)
                 XCTAssertTrue(view.needsClearing)
                 way(view)
                 XCTAssertFalse(view.needsClearing)
+                XCTAssertEqual(told, [true, false])
                 XCTAssertEqual(view.field.text, "")
                 view.removeFromSuperview()
             }

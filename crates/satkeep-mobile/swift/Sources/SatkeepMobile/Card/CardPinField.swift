@@ -22,7 +22,8 @@
         public var needsClearing: Bool { field.needsClearing }
 
         /// Called with `needsClearing` each time it changes, on the main
-        /// thread.
+        /// thread, after `onReadyChange` if both do. If that call empties the
+        /// field, this one hears only the last answer.
         public var onNeedsClearingChange: ((Bool) -> Void)?
 
         public init() {

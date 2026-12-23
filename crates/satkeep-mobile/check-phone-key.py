@@ -20,8 +20,8 @@ SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
   number, because Z crosses to Rust as four of them and a card's PIN as two:
   the few that are agreed
   are in AGREED_NUMBERS, each with its whole declaration.
-- The PIN field, CardPinField, has only the agreed members, and they take and
-  give only yes or no: not even text or a count.
+- The PIN field, CardPinField, has only the agreed members, each declared exactly
+  as agreed. They give one yes or no: not text, a count, or a list of them.
 - Nothing in the package's own sources names the usual ways to log or print
   (LOGS).
 - No source outside the tests makes a P-256 key in software: no
@@ -77,6 +77,14 @@ PIN_FIELD = {
     "init()": set(),
     # UIKit's, which Swift makes every view have. It's marked unavailable.
     "init(coder:)": {"NSCoder"},
+}
+# How each of those that say something is declared, whole: by its types alone,
+# a list of yes or no would pass, and its length could be how many dots.
+PIN_FIELD_DECLARED = {
+    "isReady": "var isReady: Bool { get }",
+    "onReadyChange": "var onReadyChange: ((Bool) -> Void)?",
+    "needsClearing": "var needsClearing: Bool { get }",
+    "onNeedsClearingChange": "var onNeedsClearingChange: ((Bool) -> Void)?",
 }
 # UniFFI's own, which carries nothing.
 UNIFFI = {"uniffiEnsureSatkeepMobileInitialized"}
@@ -181,7 +189,14 @@ def pin_field_problem(symbol):
     if types is None:
         return "not one of the PIN field's agreed members"
     what = carries(symbol, types | {"MainActor"})
-    return f"takes or gives {what}: {declaration(symbol)}" if what else None
+    if what:
+        return f"takes or gives {what}: {declaration(symbol)}"
+    agreed = PIN_FIELD_DECLARED.get(path[-1])
+    # Where it runs, and that it can't be overridden, say nothing about the PIN.
+    declared = re.sub(r"(?:@MainActor|@preconcurrency|\bfinal)\s+", "", declaration(symbol))
+    if agreed and declared != agreed:
+        return f"not declared as agreed ({agreed}): {declaration(symbol)}"
+    return None
 
 
 def problems(graphs, calls, sources, platform="mac"):
@@ -330,15 +345,24 @@ def good_graph():
     return {"symbols": symbols}
 
 
+def said(name, before="Bool", after=" { get }", kind="Bool"):
+    """One of the PIN field's yes-or-no members, as the compiler writes it."""
+    start, end = before.split(kind, 1)
+    return symbol(["CardPinField", name], fragment("attribute", "@"), fragment("typeIdentifier", "MainActor"),
+                  fragment("text", f" var {name}: {start}"), fragment("typeIdentifier", kind), fragment("text", end + after))
+
+
+def told(name, takes="(Bool)"):
+    """One of the PIN field's calls that say it changed."""
+    return said(name, f"({takes} -> Void)?", "")
+
+
 def good_iphone_graph():
     graph = good_graph()
     main_actor = fragment("attribute", "@"), fragment("typeIdentifier", "MainActor")
     graph["symbols"] += [
         symbol(["CardPinField"], *main_actor, fragment("typeIdentifier", "UIView")),
-        symbol(["CardPinField", "isReady"], *main_actor, fragment("typeIdentifier", "Bool")),
-        symbol(["CardPinField", "onReadyChange"], fragment("typeIdentifier", "Bool"), fragment("typeIdentifier", "Void")),
-        symbol(["CardPinField", "needsClearing"], *main_actor, fragment("typeIdentifier", "Bool")),
-        symbol(["CardPinField", "onNeedsClearingChange"], fragment("typeIdentifier", "Bool"), fragment("typeIdentifier", "Void")),
+        said("isReady"), told("onReadyChange"), said("needsClearing"), told("onNeedsClearingChange"),
         symbol(["CardPinField", "init()"]),
         symbol(["CardPinField", "init(coder:)"], fragment("typeIdentifier", "NSCoder")),
     ]
@@ -402,6 +426,11 @@ IPHONE_TESTS = {
     "a PIN field that tells how many": broken(symbol(["CardPinField", "onReadyChange"], fragment("typeIdentifier", "Int"), fragment("typeIdentifier", "Void")), graph=good_iphone_graph()),
     "a PIN field that says how many to delete": broken(symbol(["CardPinField", "needsClearing"], fragment("typeIdentifier", "Int")), graph=good_iphone_graph()),
     "a PIN field that says which key was refused": broken(symbol(["CardPinField", "onNeedsClearingChange"], fragment("typeIdentifier", "String"), fragment("typeIdentifier", "Void")), graph=good_iphone_graph()),
+    "a list of yes or no": broken(said("needsClearing", "[Bool]"), graph=good_iphone_graph()),
+    "a list of yes or no, told": broken(told("onNeedsClearingChange", "([Bool])"), graph=good_iphone_graph()),
+    "two yes or no at once": broken(told("onReadyChange", "(Bool, Bool)"), graph=good_iphone_graph()),
+    "a yes, a no or nothing": broken(said("isReady", "Bool?"), graph=good_iphone_graph()),
+    "a yes or no the app can set": broken(said("needsClearing", after=" { get set }"), graph=good_iphone_graph()),
     "a third yes or no": broken(symbol(["CardPinField", "isEmpty"], fragment("typeIdentifier", "Bool")), graph=good_iphone_graph()),
     "a PIN field that doesn't say it needs clearing": broken(remove=["CardPinField", "needsClearing"], graph=good_iphone_graph()),
     "a PIN field that isn't a plain view": broken(symbol(["CardPinField"], fragment("typeIdentifier", "UITextField")), graph=good_iphone_graph()),
