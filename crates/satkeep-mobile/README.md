@@ -40,7 +40,7 @@ The design is the app's note (private for now). `card_status` and `card_key` use
 - **`card_key` reads only `m/87'/1'/0'`** and the two keys above it, for the fingerprints. The card itself would give any path.
 - **An earlier answer given again can't pass for the key:** the same key for two paths is refused.
 - **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card, or something between the phone and the real card that plays a fake one from the start, could learn the PIN and give its own key as the Savings key. The check alone won't protect the PIN: a set-up 0.12 card shows its certificate only after it. That would need the card's identity key remembered from before.
-- **Nothing uses them yet.** The Swift that talks to iOS's NFC, and the PIN field, come in the next pull request.
+- **Only `SatkeepCard` uses them** ([below](#satkeepcard)). Nothing with the card has run on a real iPhone yet.
 - **Not published:** nothing with the card code is, until its licence is settled ("Publishing it", below).
 
 | Refusal | When | PIN sent? |
@@ -58,7 +58,9 @@ The design is the app's note (private for now). `card_status` and `card_key` use
 
 ## The Swift package
 
-[`swift/`](swift/) has the one call the app's thin bridge will pass on, `checkSavingsRules()`. It gives this build of the library the public keys in [`satkeep-savings`' reference file](../satkeep-savings/README.md#the-reference-file), and passes only if:
+[`swift/`](swift/) has what the app's thin bridge passes on: `checkSavingsRules()`, `SatkeepPhoneKey` and `SatkeepCard`.
+
+`checkSavingsRules()` gives this build of the library the public keys in [`satkeep-savings`' reference file](../satkeep-savings/README.md#the-reference-file), and passes only if:
 - all 6 descriptors and 240 addresses are exactly the file's;
 - each of the 5 forbidden setups is refused, for its own reason;
 - a copy of the file with one address changed doesn't match.
@@ -81,7 +83,7 @@ The phone key, for the app: made on this phone, locked to its secure chip, and o
 
 - **The words the phone shows are the app's,** from Section 19, passed in as `reason`. The package has no wording of its own.
 - **`Z` exists in one function,** read from CryptoKit's shared secret as four 64-bit numbers and handed to `checkPhoneKey` in the same scope. It's never copied into a `Data` or an array, stored, logged or returned.
-- **Only the package can call the phone key's and the card's Rust calls.** UniFFI makes everything public; `internal-calls.py` makes those five calls, `CardLink` and their types internal when `build.sh` generates the Swift, and fails if it can't find each one. `calls.txt` lists them as `internal`. That's for the package's Swift. The C functions under it are in the package's binary part, `satkeep_mobileFFI`, which an app may be able to import by itself (not tried), so the app must not.
+- **Only the package can call the phone key's and the card's Rust calls.** UniFFI makes everything public; `internal-calls.py` makes those five calls, `CardLink` and their types internal when `build.sh` generates the Swift, and fails if it can't find each one. `calls.txt` lists them as `internal`. That's for the package's Swift. The C functions under it are in the package's binary part, `satkeep_mobileFFI`, which an app may be able to import by itself (not tried), so the app must not. The same goes for the PIN.
 - **One `create` at a time.** A second while one runs, such as a double tap, is `failed`. Nothing is written as checked unless Rust gave back exactly the keys expected, and the item and the chip key are still the ones that were checked.
 - **`checkAgainForTest` writes nothing and deletes nothing, whatever the result.** It shows whether the chip's key still answers after a change to Face ID or the passcode. Unless the key is `ready` and locked to this chip, it's `notReady` and nothing is asked. Otherwise it asks for a new approval, and Rust checks the key against the item's checked public keys. `chipRefused` means it was approved, but the chip's key refused or is gone. One can be a one-off, so check again, and look at `state()`. `didNotOpen` means the chip answered and Rust refused.
 - **Before real bitcoin,** `forgetForTest` and `checkAgainForTest` are compiled out of any build that isn't the test app. Today every build of the package has them, and only the app's bridge keeps them to the test app.
@@ -91,6 +93,50 @@ The phone key, for the app: made on this phone, locked to its secure chip, and o
 - **Each use gets its own approval:** a new LocalAuthentication context with no reuse, approved first, then given to a new handle on the chip's key for that one use, and thrown away.
 - **Two Keychain items,** this phone only, while unlocked, never synced: the phone key item (the locked key, the public keys it was made with and, once checked, the checked ones, written whole) and the chip's reference to its key.
 - The chip, the Keychain and Face ID are each behind a small interface. The tests put stand-ins in their place, including a P-256 key in software for the chip; that's only in the test target.
+
+### `SatkeepCard`
+
+The Satkeep card (a Satochip), held to the iPhone. The design is the app's note (private for now). It reads the card's status and its Savings public key, and signs nothing.
+
+| Call | What it does |
+| --- | --- |
+| `available()` | Whether this phone can read cards. Starts nothing |
+| `CardPinField` | The PIN field, a view (iPhone only). Says only whether 4 or more digits are in it: `isReady`, and `onReadyChange` when that changes |
+| `addCard(words:)` | Takes the PIN from the field on screen, shows iOS's card sheet, and gives the card's fingerprint and Savings public key. Or a `CardFailure` |
+| `checkCardForTest(words:)` | Shows the sheet, and gives the card's version and PIN tries left. Sends no PIN and leaves the field alone. The app's bridge will offer it only in the test app |
+
+`words` are the sheet's four lines (ready, reading, done, failed), from Section 19. The package has no wording of its own, and refuses empty words.
+
+**`CardFailure`** has a fixed name, `outcome`, and `triesLeft` for a wrong PIN. The names are Rust's refusals above, starting with a small letter, and these:
+
+| Outcome | When |
+| --- | --- |
+| `cancelled` | The owner closed iOS's sheet |
+| `timedOut` | iOS ended the session |
+| `noNfc` | This phone can't read cards |
+| `busy` | iOS is using NFC for something else |
+| `left` | Satkeep went to the background |
+| `failed` | Anything else, including empty words, a second call while one runs, and no PIN field on screen, or more than one |
+
+**The PIN:**
+- **iOS's field never holds it.** Each digit goes straight into two numbers, and the field gets a `0` in its place, shown as a dot. So iOS has no text of the PIN to copy, offer to save, or leave in memory, beyond the one digit it passes in.
+- **One digit at a time, at the end only.** Several at once are refused, however they arrive, so nothing can paste, drop, dictate or fill in a whole PIN. Copy, cut, paste, select, dragging and iOS's menu are all refused.
+- **AutoFill:** Apple gives no setting that's promised to turn it off for a password field. This one says it's for a one-time code (`oneTimeCode`), which developers report keeps passwords from being offered. iOS might then offer a code from Messages, and tapping it would put nothing in, unless it's one digit. **Only the iPhone check can show what iOS really offers.** If it offers AutoFill, or to save the PIN, the field is replaced by our own number pad, as agreed.
+- **Used once.** `addCard` empties the field when it starts. The numbers are given to one call to Rust, then wiped, whatever happens. The field is also emptied when Satkeep goes to the background, and when its screen closes.
+- **What's left:** the one digit iOS passes in at a time, and copies of the numbers in registers and on the stack. They can't be wiped, and they're short-lived.
+- **Sent at most once,** and never kept for the next tap, even after a failed read.
+
+**The session:**
+- **One call at a time.** A second while one runs is `failed`. It takes no PIN and changes nothing.
+- **Going to the background gives `left`,** even if the key was already read. The session ends at once. iOS's sheet should only make Satkeep inactive, which isn't leaving; the iPhone check shows whether it does.
+- **Only a Satochip, alone.** With two cards there, or another kind, it keeps looking. It checks the card ID iOS selected, so another ID in the app's list changes nothing.
+- **One session, one card, one call to Rust,** on a queue of its own. Rust waits there for each answer, and the wait ends if the session does.
+- **Once the link breaks, nothing more is sent on it.** Two commands at once break it, and a late answer to an earlier command isn't taken.
+- **Nothing is logged,** in any build: not a command, an answer or its length. `check-phone-key.py` refuses a package that logs or prints.
+- **Before real bitcoin,** `checkCardForTest` is compiled out of any build that isn't the test app, with the phone key's two test calls.
+- iOS's NFC, the PIN field and going to the background are each behind a small interface, with stand-ins in the tests only.
+
+**The app must have,** or iOS refuses: the reason for reading the card (`NFCReaderUsageDescription`), the card ID `5361746F43686970`, and the NFC entitlement. They come with the app's pull request.
 
 ## Building it
 
@@ -107,7 +153,7 @@ crates/satkeep-mobile/test-swift.sh
 
 `pack.py` puts the package in one `.tar.gz`: the files git has, the parts `build.sh` made, our licence and everyone else's, and nothing else. CI unpacks a copy and tests that, so what's tested is what would be published.
 
-`test-swift.sh` tests the package on the Mac, then on an iPhone simulator. It shows how many tests ran and fails unless all of them ran and passed in both places, so a run with no tests can't pass.
+`test-swift.sh` tests the package on the Mac, then on an iPhone simulator. It shows how many tests ran and fails unless all of them ran and passed in both places, so a run with no tests can't pass. The PIN field's tests, and Core NFC's, run only on the simulator: the Mac has neither.
 
 None of them publishes anything.
 
@@ -164,7 +210,7 @@ git log --first-parent --format=%H origin/main | grep COMMIT
 - **The heir delay** must be at least `satkeep-savings`' minimum, 26,280 blocks. `SavingsPolicy::new` alone doesn't check that, so this crate also runs `HeirDelayRules::DEFAULT`. Both the minimum and the 61,320 blocks in the reference file are placeholders until the outside review.
 - **The phone key's random bytes come only from the phone's own source:** `getrandom` 0.4.3, which on an iPhone calls Apple's `CCRandomGenerateBytes`. A failure is `RandomFailed`, with no fallback, and the crate's `build.rs` refuses a build that sets `getrandom_backend`, wherever it's set ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md), "Randomness").
 - **The card's channel has its own random bytes,** for its session key and IVs: `getrandom` 0.2.17, `satkeep-satochip`'s, which on an iPhone calls the same `CCRandomGenerateBytes`. `getrandom_backend` doesn't change that version.
-- **Copies of the PIN in memory.** Rust wipes its own. The PIN crosses as two numbers, so copies stay in registers and on the stack, as for `Z`. What crosses the link is encrypted for the card. The card channel's keys are wiped too, but not the copies inside the `bitcoin` crate's HMAC while it works.
+- **Copies of the PIN in memory.** Rust wipes its own, and Swift wipes the two numbers it's typed into. The PIN crosses as those two numbers, so other copies stay in registers and on the stack, as for `Z`. What crosses the link is encrypted for the card. The card channel's keys are wiped too, but not the copies inside the `bitcoin` crate's HMAC while it works.
 - **The card's status isn't proven.** The card gives its version and tries left before the secure channel, with no signature. A fake card can say anything there.
 - **The phone key's path is a test-only placeholder,** `m/87'/1'/0'`, as everywhere in `satkeep-savings`.
 - **Copies of `Z` and the words in memory.** Rust wipes its own. `Z` crosses from Swift as four numbers, so it's never in a buffer that isn't wiped; copies in registers and on the stack can't be wiped, and are short-lived. The `bitcoin` crate's `Xpriv` can't be wiped. iOS gives no promise that no other copy remains.
@@ -231,8 +277,10 @@ It runs in CI on every pull request and when the library is published, because b
 | `fuzz/fuzz_targets/phone_key.rs` | Reading a locked key from storage never panics, and nothing opens unless it gives exactly the keys made at the start. Run for 60 seconds on every pull request |
 | `.github/scripts/test_check_publish.py` | Publishing is refused for a tag that's another version, on a branch, or on a commit from inside a pull request, when the library includes the card code, whose licence isn't settled, and when the approval is missing or isn't Brent's alone |
 | `swift/Tests/SatkeepMobileTests/PhoneKeyTests.swift` | With the real library and stand-ins for the chip, the Keychain and Face ID: a new key is checked with one approval, showing the app's words, and its keys go straight into `savingsAddresses`. Every row of the note's table: a cancel leaves it `unchecked` and the next create checks the same key; a chip key with no phone key is replaced; a second key is refused; no passcode makes nothing; a key locked to another chip key, a chip that lost its key, or a stored item that doesn't add up is `unusable`, and nothing is deleted; a whole locked key made for other words never becomes ready. Each use gets its own approval, never Unlock Satkeep's. For `cantTell`: a Keychain error on either item, or a locked phone, with nothing stored, an unchecked key and a ready one; nothing changes, and the state comes back after. A refusal while the phone is locked, a chip that fails once and a delete that fails all delete nothing, items that change while they're read aren't `unusable`, and only "item not found" reads as nothing stored. Two creates at once make one key; a key forgotten while Face ID is asked, or at the last step, isn't written back; empty words are refused before anything. Neither what's stored nor the public keys hold `Z`. CryptoKit, sharing no code with Rust, makes the published vectors' `Z`, lock key and sealed bytes exactly, and its answer opens the published key. The vector's four numbers open it only big-endian and in order. For `checkAgainForTest`: a ready key is `opened`, with a new approval each time; every other name, including a chip whose key goes while Face ID is asked, another chip's answer, and one changed character of the stored public keys; unless the key is ready, nothing is asked. Every one also checks that nothing was written, deleted or made. An item whose two sets of public keys differ shows that the checked ones are used |
+| `swift/Tests/SatkeepMobileTests/CardTests.swift` | With stand-ins for NFC, the PIN field and leaving Satkeep: adding a card takes each step in order, once, and wipes the PIN. Every refusal and every way iOS ends the session has its own outcome, and the sheet closes with the right line. Empty words, a short PIN, no field or no NFC never show the sheet. Leaving gives `left` before the sheet, while looking, while reading, and after the key was read, and nothing more is sent. The session ending ends the wait for an answer. A second call or a second card changes nothing. Only a Satochip, alone, is usable. A broken link sends nothing more, two commands at once break it, and an earlier command's answer isn't taken. The PIN's numbers are Rust's, checked with the real library |
+| `swift/Tests/SatkeepMobileTests/CardPinFieldTests.swift` | On the simulator: digits go in one at a time at the end, and the field's own text never has them. Several at once, anything but 0 to 9, a 17th digit, and a change in the middle are refused. Paste, copy, cut, the menu, dropping and dragging do nothing. Its settings are the chosen ones. The app hears only yes or no. It's emptied when taken, when Satkeep is left and when its screen closes, and only the one field on screen is used. An ordinary password field breaks the rules on typing, the menu, dropping and the settings, which shows those checks can fail. Each Core NFC error has its outcome |
 | `check-phone-profile.py`, run by `build.sh` | From the `rustc` commands cargo really ran, for the iPhone, the simulator and the Mac: the 32 RustCrypto crates and `subtle` are optimized, with overflow checks and debug assertions off; our crates and every other crate have overflow checks on; no RustCrypto crate is compiled that isn't on the list. A listed crate or one of ours that wasn't compiled is a failure. It first checks itself on 22 made-up logs, one in colour |
-| `check-phone-key.py`, run by `test-swift.sh` | On the built package's symbol graph: everything public is agreed, and it takes and gives only the agreed types, text and yes/no. So nothing the bridge can see holds bytes, a key, a shared secret, `Any` or a generic, or a number but the agreed ones (two counts, the heir delay and Swift's own hash). Text could carry `Z`, so the tests look for it in everything stored and returned. The phone key's and the card's Rust calls aren't public, and nor is `CardLink`. No source outside the tests names a P-256 private key in software. Nothing public hides from the symbol graph (`@_spi`, a `_` name, `@_documentation` outside UniFFI's conversions), and `PhoneKeyPublicKeys` has exactly its two fields. It first checks itself on 37 made-up cases, each breaking one rule, and fails if any passes |
+| `check-phone-key.py`, run by `test-swift.sh` | On the built package's symbol graph, the Mac's and then the iPhone's, which has the PIN field: everything public is agreed, and it takes and gives only the agreed types, text and yes/no. So nothing the bridge can see holds bytes, a key, a shared secret, `Any` or a generic, or a number but the agreed ones (two counts, the heir delay, a card's tries left in 8 bits, and Swift's own hash). The PIN field's members take and give only yes or no. Text could carry `Z`, so the tests look for it in everything stored and returned. The phone key's and the card's Rust calls aren't public, and nor is `CardLink`. No source outside the tests names a P-256 private key in software. Nothing public hides from the symbol graph (`@_spi`, a `_` name, `@_documentation` outside UniFFI's conversions), and `PhoneKeyPublicKeys` and the card's types have only their agreed fields. Nothing in the package's own Swift logs or prints. It first checks itself on 54 made-up cases, each breaking one rule, and fails if any passes |
 | `swift/Tests` (the rest) | The check passes with the real library. It fails with a library that gives a wrong, missing, extra or reordered address, refuses everything, refuses nothing, or refuses for the wrong reason or key. It also fails with a file that has a case or a wallet missing. Runs on the Mac and on an iPhone simulator |
 
 ## Dependencies
