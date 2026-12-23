@@ -330,7 +330,10 @@ final class CardTests: XCTestCase {
         let command = self.command
         let first = expectation(description: "the first stops")
         DispatchQueue.global().async {
-            XCTAssertThrowsError(try link.send(command: command))
+            // Not XCTAssertThrowsError: a `try` in here makes Swift take the
+            // whole block for one that throws.
+            let answer = try? link.send(command: command)
+            XCTAssertNil(answer)
             first.fulfill()
         }
         await waitUntil { !session.sent.isEmpty }
