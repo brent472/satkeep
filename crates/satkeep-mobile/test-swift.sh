@@ -14,8 +14,8 @@ cd "$here"
 
 # How many tests swift/Tests has. Change them when you add or remove one. The
 # PIN field's and Core NFC's need UIKit, so they run only on the simulator.
-mac_tests=83
-iphone_tests=100
+mac_tests=85
+iphone_tests=106
 
 results=$(mktemp -d)
 trap 'rm -rf "$results"' EXIT

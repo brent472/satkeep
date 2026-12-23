@@ -89,21 +89,29 @@
         // MARK: Typing
 
         /// The only way in: one digit at the end, or deleting from the end.
-        /// Anywhere else would make a PIN the owner can't see is out of order.
+        /// (The range may be all of it, as when iOS opens a password field
+        /// again.)
+        ///
+        /// Anything else empties the field. If one key press were just left
+        /// out, the rest would look like the whole PIN, and sending it would
+        /// use up one of the card's tries. An empty field is something the
+        /// owner notices.
         func edit(_ range: NSRange, _ string: String) {
+            guard range.length > 0 || !string.isEmpty else { return }
+            if !change(range, string) { numbers.wipe() }
+            redraw()
+        }
+
+        private func change(_ range: NSRange, _ string: String) -> Bool {
             let count = numbers.count
-            defer { redraw() }
-            guard range.location >= 0, range.location <= count, range.length == count - range.location else { return }
-            if string.isEmpty {
-                numbers.removeLast(range.length)
-                return
+            guard range.location >= 0, range.location <= count, range.length == count - range.location else {
+                return false
             }
-            // One ASCII digit, so nothing can put a whole PIN in at once.
-            let bytes = string.utf8
-            guard bytes.count == 1, let digit = bytes.first, (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(digit)
-            else { return }
             numbers.removeLast(range.length)
-            _ = numbers.append(digit)
+            if string.isEmpty { return true }
+            // One digit, so nothing can put a whole PIN in at once.
+            let bytes = Array(string.utf8)
+            return bytes.count == 1 && numbers.append(bytes[0])
         }
 
         /// Hands the numbers over, empties the field and puts its keyboard
@@ -124,8 +132,7 @@
         private func redraw() {
             let count = numbers.count
             super.text = String(repeating: "0", count: count)
-            let end = endOfDocument
-            super.selectedTextRange = textRange(from: end, to: end)
+            moveCursorToEnd()
             let ready = count >= PinNumbers.shortest
             if ready != isReady {
                 isReady = ready
@@ -133,7 +140,7 @@
             }
         }
 
-        @objc private func pinFieldChanged() { redraw() }
+        @objc func pinFieldChanged() { redraw() }
 
         // MARK: When it's emptied
 
@@ -184,8 +191,22 @@
             super.addInteraction(interaction)
         }
 
-        /// The cursor stays at the end.
+        /// The cursor stays at the end, however it's moved.
         override func closestPosition(to point: CGPoint) -> UITextPosition? { endOfDocument }
+        override var selectedTextRange: UITextRange? {
+            get { super.selectedTextRange }
+            set { moveCursorToEnd() }
+        }
+
+        private func moveCursorToEnd() {
+            super.selectedTextRange = textRange(from: endOfDocument, to: endOfDocument)
+        }
+
+        /// Only its own delegate is told what's typed.
+        override var delegate: UITextFieldDelegate? {
+            get { super.delegate }
+            set { super.delegate = typing }
+        }
 
         // MARK: How it looks and sounds
 
@@ -197,6 +218,13 @@
         override var accessibilityLabel: String? {
             get { superview?.accessibilityLabel }
             set {}
+        }
+    }
+
+    extension PinTextField: CustomReflectable {
+        /// Printing it, or looking inside it, shows nothing.
+        nonisolated var customMirror: Mirror {
+            Mirror(self, children: [:], ancestorRepresentation: .suppressed)
         }
     }
 

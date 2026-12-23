@@ -22,13 +22,15 @@ SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
   are in AGREED_NUMBERS, each with its whole declaration.
 - The PIN field, CardPinField, has only the agreed members, and they take and
   give only yes or no: not even text or a count.
-- Nothing in the package's own sources logs or prints.
+- Nothing in the package's own sources names the usual ways to log or print
+  (LOGS).
 - No source outside the tests makes a P-256 key in software: no
   P256.KeyAgreement or P256.Signing PrivateKey but SecureEnclave's.
 - Nothing public hides from the symbol graph: no `@_spi`, no public name
   starting with `_`, and `@_documentation` only on UniFFI's own conversions,
   in the generated Swift.
-- PhoneKeyPublicKeys and the card's types have only their agreed fields.
+- PhoneKeyPublicKeys has only its agreed fields, and the card's types only their
+  agreed members of any kind.
 
 The bridge in the app repo can see only what's public here. Text can carry
 anything, so a String isn't caught: the rule that Z exists in one function,
@@ -76,14 +78,29 @@ PIN_FIELD = {
 }
 # UniFFI's own, which carries nothing.
 UNIFFI = {"uniffiEnsureSatkeepMobileInitialized"}
-# The only properties these may have.
-FIELDS = {
-    "PhoneKeyPublicKeys": {"fingerprint", "savingsKey"},
+# The only properties PhoneKeyPublicKeys may have.
+PUBLIC_KEYS_FIELDS = {"fingerprint", "savingsKey"}
+# The only members of any kind these may have, beside what Swift itself makes
+# for Equatable, Error and enums that are text.
+CARD_MEMBERS = {
     "CardPublicKeys": {"fingerprint", "savingsKey"},
     "CardCheck": {"version", "triesLeft"},
-    "CardFailure": {"outcome", "triesLeft", "localizedDescription"},
-    "CardWords": {"ready", "reading", "done", "failed"},
+    "CardFailure": {"outcome", "triesLeft"},
+    "CardWords": {"ready", "reading", "done", "failed", "init(ready:reading:done:failed:)"},
+    "CardOutcome": {
+        "pinShape", "notSatochip", "tooOld", "notSetUp", "noSeed", "secondFactor", "blocked", "oneTryLeft", "wrongPin",
+        "moved", "ended", "badAnswer", "randomFailed", "other",
+        "cancelled", "timedOut", "noNfc", "busy", "left", "failed",
+    },
 }
+MADE_BY_SWIFT = {
+    "==(_:_:)", "!=(_:_:)", "hash(into:)", "hashValue", "init(rawValue:)", "rawValue", "RawValue", "localizedDescription",
+}
+# The usual ways to log or print, by name, called or not.
+LOGS = re.compile(
+    r"\b(?:print|debugPrint|dump|NSLogv?|os_log|os_signpost|OSSignposter|Logger|OSLog|OSLogStore|syslog|vsyslog|puts|fputs"
+    r"|fwrite|printf|fprintf|vprintf|vfprintf|dprintf|FileHandle|stdout|stderr|STDOUT_FILENO|STDERR_FILENO)\b"
+    r"|\bimport\s+(?:\w+\s+)?(?:os|OSLog)\b")
 # What UniFFI hides from documentation: its conversions, and their members.
 HIDDEN_BY_UNIFFI = re.compile(r"(?:\w+ )*(?:struct|func|enum|protocol) (?:FfiConverter\w*|lift|lower|read|write)\b")
 
@@ -203,9 +220,11 @@ def problems(graphs, calls, sources, platform="mac"):
             continue
         if top in CALLS and len(path) > 1 and path[1] not in CALLS[top]:
             found.append(f"{where}: not one of {top}'s agreed calls")
-        if (top in FIELDS and len(path) == 2 and symbol.get("kind", {}).get("identifier") == "swift.property"
-                and path[1] not in FIELDS[top]):
-            found.append(f"{where}: {top} has only {sorted(FIELDS[top])}")
+        if (top == "PhoneKeyPublicKeys" and len(path) == 2 and symbol.get("kind", {}).get("identifier") == "swift.property"
+                and path[1] not in PUBLIC_KEYS_FIELDS):
+            found.append(f"{where}: PhoneKeyPublicKeys has only {sorted(PUBLIC_KEYS_FIELDS)}")
+        if top in CARD_MEMBERS and len(path) > 1 and path[1] not in CARD_MEMBERS[top] | MADE_BY_SWIFT:
+            found.append(f"{where}: {top} has only {sorted(CARD_MEMBERS[top])}")
         what = carries(symbol, types)
         if what:
             found.append(f"{where}: public, and takes or gives {what}: {declaration(symbol)}")
@@ -222,6 +241,16 @@ def problems(graphs, calls, sources, platform="mac"):
     return found
 
 
+def without_comments(text):
+    """The code, with comments out, and text too unless it has code in it."""
+    def kept(match):
+        token = match[0]
+        if token.startswith("/"):
+            return " "
+        return token if "\\(" in token else '""'
+    return re.sub(r'/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"', kept, text, flags=re.S)
+
+
 def source_problems(sources):
     found = []
     names = [pathlib.PurePath(name).name for name, _ in sources]
@@ -229,13 +258,13 @@ def source_problems(sources):
         return [f"the sources are missing or incomplete: {names}"]
     for name, text in sources:
         generated = pathlib.PurePath(name).name == "satkeep_mobile.swift"
-        code = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+        code = without_comments(text)
         for match in re.finditer(r"(SecureEnclave\s*\.\s*)?P256\s*\.\s*(KeyAgreement|Signing)\s*\.\s*PrivateKey\b", code):
             if not match[1]:
                 found.append(f"{name}: names a P-256 private key in software, which only the tests may")
         # UniFFI's own Swift prints only its own mistakes, never what it carries.
         if not generated:
-            for match in re.finditer(r"\b(?:print|debugPrint|dump|NSLog|NSLogv|os_log|os_signpost|Logger|OSLog|syslog|fputs|puts|printf)\s*\(|\bimport\s+(?:os|OSLog)\b", code):
+            for match in LOGS.finditer(code):
                 found.append(f"{name}: logs or prints: {match[0]}")
         if "@_spi" in code:
             found.append(f"{name}: @_spi hides something public from the check")
@@ -354,6 +383,9 @@ SELF_TESTS = {
     "a card call missing": broken(remove=["SatkeepCard", "addCard(words:)"]),
     "card keys with the PIN beside them": broken(dict(symbol(["CardPublicKeys", "pin"], fragment("typeIdentifier", "String")),
                                                       kind={"identifier": "swift.property"})),
+    "card keys with a call that gives text": broken(symbol(["CardPublicKeys", "pin()"], fragment("typeIdentifier", "String"))),
+    "a card check with text kept beside it": broken(symbol(["CardCheck", "last"], fragment("typeIdentifier", "String"))),
+    "a card outcome with text inside": broken(symbol(["CardOutcome", "typed(_:)"], fragment("typeIdentifier", "String"))),
     "tries left as a number that could hold a PIN": broken(symbol(["CardFailure", "triesLeft"], *number("let triesLeft: ", "Int", "?"))),
     "the PIN field on the Mac": broken(symbol(["CardPinField"])),
 }
@@ -387,6 +419,12 @@ SOURCE_TESTS = {
     "a printed command": "print(command)",
     "a logged answer": "os_log(\"%@\", answer)",
     "a logger": "import OSLog",
+    "a logger, by itself": "import struct os.Logger",
+    "print, under another name": "let say = print",
+    "print, after a web address": 'let u = "https://x"; print(command)',
+    "print, inside text": 'let u = "\\(print(command))"',
+    "the error stream": "FileHandle.standardError.write(command)",
+    "the error stream, in C": "fwrite(bytes, 1, 4, stderr)",
     "a hidden public call": "@_documentation(visibility: private)\npublic func z() -> Data { z }",
 }
 

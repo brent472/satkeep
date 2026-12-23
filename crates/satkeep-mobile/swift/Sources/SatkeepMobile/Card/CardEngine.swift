@@ -55,7 +55,9 @@ final class CardEngine: @unchecked Sendable {
         if await presence.isAway() { reading.leave() }
         let result = await reading.result()
         // Leaving wins, even if the key was already read, or iOS ended the
-        // session first because of it.
+        // session first because of it: on the way out, Satkeep is inactive for
+        // a moment before it's in the background.
+        await presence.settle()
         if await presence.isAway() { reading.leave() }
         if reading.hasLeft { throw CardFailure(.left) }
         return try result.get()

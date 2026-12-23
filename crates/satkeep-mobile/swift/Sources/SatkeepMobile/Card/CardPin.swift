@@ -7,7 +7,7 @@ import Foundation
 /// They're given out once, to the call that sends them, and wiped then. They're
 /// also wiped when emptied or let go. What's left is copies in registers and on
 /// the stack, which can't be wiped and are short-lived.
-final class PinNumbers: @unchecked Sendable {
+final class PinNumbers: CustomReflectable, @unchecked Sendable {
     /// What a card takes.
     static let shortest = 4
     static let longest = 16
@@ -19,6 +19,11 @@ final class PinNumbers: @unchecked Sendable {
     private var digits = 0
 
     deinit { wipe() }
+
+    /// Printing it, or looking inside it, shows nothing.
+    var customMirror: Mirror {
+        Mirror(self, children: [:], ancestorRepresentation: .suppressed)
+    }
 
     var count: Int {
         lock.withLock { digits }

@@ -123,6 +123,13 @@ final class TestPresence: Presence, @unchecked Sendable {
         lock.withLock { answers.isEmpty ? false : answers.removeFirst() }
     }
 
+    /// What happens while Satkeep is between the front and the background.
+    var whileSettling: () -> Void = {}
+
+    func settle() async {
+        whileSettling()
+    }
+
     func watch(_ left: @escaping () -> Void) -> () -> Void {
         let mine = lock.withLock { () -> Int in
             next += 1

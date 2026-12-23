@@ -253,6 +253,9 @@ protocol PinSource {
 /// and the passcode screen only make Satkeep inactive, which isn't leaving.
 protocol Presence {
     func isAway() async -> Bool
+    /// Waits while Satkeep is neither in front nor in the background, such as
+    /// while iOS's sheet closes, but not for ever.
+    func settle() async
     /// Calls `left` each time Satkeep is left, until what it returns is called.
     func watch(_ left: @escaping () -> Void) -> () -> Void
 }
@@ -263,6 +266,13 @@ protocol Presence {
             await MainActor.run { UIApplication.shared.applicationState == .background }
         }
 
+        func settle() async {
+            let isBetween = await MainActor.run { UIApplication.shared.applicationState == .inactive }
+            guard isBetween else { return }
+            await FirstNotification.of(
+                [UIApplication.didBecomeActiveNotification, UIApplication.didEnterBackgroundNotification], within: 5)
+        }
+
         func watch(_ left: @escaping () -> Void) -> () -> Void {
             let watcher = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
@@ -270,9 +280,42 @@ protocol Presence {
             return { NotificationCenter.default.removeObserver(watcher) }
         }
     }
+
+    /// Waits for the first of some notifications, or for a time to pass.
+    final class FirstNotification: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<Void, Never>?
+        private var watchers: [NSObjectProtocol] = []
+
+        static func of(_ names: [Notification.Name], within seconds: Double) async {
+            let first = FirstNotification()
+            await withCheckedContinuation { continuation in
+                first.lock.withLock { first.waiting = continuation }
+                let watchers = names.map {
+                    NotificationCenter.default.addObserver(forName: $0, object: nil, queue: nil) { _ in first.finish() }
+                }
+                first.lock.withLock { first.watchers = watchers }
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { first.finish() }
+            }
+        }
+
+        private func finish() {
+            let (toWake, toStop) = lock.withLock {
+                () -> (CheckedContinuation<Void, Never>?, [NSObjectProtocol]) in
+                defer {
+                    waiting = nil
+                    watchers = []
+                }
+                return (waiting, watchers)
+            }
+            toStop.forEach { NotificationCenter.default.removeObserver($0) }
+            toWake?.resume()
+        }
+    }
 #else
     struct AlwaysHere: Presence {
         func isAway() async -> Bool { false }
+        func settle() async {}
         func watch(_ left: @escaping () -> Void) -> () -> Void { return {} }
     }
 #endif

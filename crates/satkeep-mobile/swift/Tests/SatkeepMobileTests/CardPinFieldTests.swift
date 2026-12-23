@@ -6,8 +6,9 @@
     @testable import SatkeepMobile
 
     /// The PIN field on an iPhone simulator: how digits get in, and that
-    /// nothing else does. Each rule is also run on an ordinary password field,
-    /// which must break it, so a check that can't fail isn't counted.
+    /// nothing else does. No keyboard is shown here, so the tests play iOS's
+    /// part (`press`). The rules on typing, the menu, dropping and the settings
+    /// are also run on an ordinary password field, which breaks them.
     ///
     /// Whether iOS itself offers AutoFill, a menu, dictation or to save the PIN
     /// can only be seen on a real iPhone (private app repo, docs/app-card.md).
@@ -20,13 +21,19 @@
             return field
         }
 
-        /// What iOS does when a key is pressed: asks the delegate. Whether the
-        /// field would then put the text in itself.
-        @discardableResult
-        private func press(_ text: String, into field: UITextField, at range: NSRange? = nil) -> Bool {
-            let end = NSRange(location: field.text?.count ?? 0, length: 0)
-            return field.delegate?.textField?(field, shouldChangeCharactersIn: range ?? end, replacementString: text)
-                ?? true
+        /// What iOS does when a key is pressed: asks the delegate, if there is
+        /// one, and changes the text itself unless it says no.
+        private func press(_ text: String, into field: UITextField, at range: NSRange? = nil) {
+            let old = (field.text ?? "") as NSString
+            let range = range ?? NSRange(location: old.length, length: 0)
+            let may = field.delegate?.textField?(field, shouldChangeCharactersIn: range, replacementString: text) ?? true
+            if may { field.text = old.replacingCharacters(in: range, with: text) }
+        }
+
+        private func ordinary(with text: String) -> UITextField {
+            let field = ordinary()
+            press(text, into: field)
+            return field
         }
 
         private func typed(_ digits: String) -> PinTextField {
@@ -60,56 +67,111 @@
         func testTheFieldNeverHoldsTheDigits() {
             let field = typed("2580")
             XCTAssertEqual(field.text, "0000")
-            XCTAssertFalse(press("9", into: field))
+            press("9", into: field)
             XCTAssertEqual(field.text, "00000")
-            // An ordinary field keeps what's typed.
-            XCTAssertTrue(press("9", into: ordinary()))
+            XCTAssertEqual(ordinary(with: "9").text, "9")
         }
 
-        func testSeveralDigitsAtOnceAreRefused() {
-            let field = typed("12")
+        func testSeveralDigitsAtOnceEmptyIt() throws {
             for text in ["34", "3456", "123456"] {
-                press(text, into: field)
-                field.insertText(text)
-                field.replace(field.textRange(from: field.endOfDocument, to: field.endOfDocument)!, withText: text)
-                field.setMarkedText(text, selectedRange: NSRange(location: 0, length: 0))
-                field.text = text
-                field.sendActions(for: .editingChanged)
-                XCTAssertEqual(field.text, "00")
+                let ways: [(PinTextField) throws -> Void] = [
+                    { self.press(text, into: $0) },
+                    { $0.insertText(text) },
+                    { field in
+                        let end = try XCTUnwrap(field.textRange(from: field.endOfDocument, to: field.endOfDocument))
+                        field.replace(end, withText: text)
+                    },
+                ]
+                for way in ways {
+                    let field = typed("1234")
+                    try way(field)
+                    XCTAssertFalse(field.isReady)
+                    XCTAssertEqual(field.text, "")
+                    XCTAssertEqual(contents(field), "")
+                }
+                XCTAssertEqual(ordinary(with: text).text, text)
             }
-            XCTAssertFalse(field.isReady)
-            XCTAssertEqual(contents(field), "12")
-            XCTAssertTrue(press("3456", into: ordinary()))
         }
 
-        func testAnythingButADigitIsRefused() {
+        /// Text that gets in some other way isn't in the PIN, and is taken out.
+        func testTextSetFromOutsideIsntThePin() {
             let field = typed("12")
-            for text in ["a", " ", "\n", "-", ".", "٣", "３", "½", "🙂"] {
-                XCTAssertFalse(press(text, into: field))
-                field.insertText(text)
-                XCTAssertTrue(press(text, into: ordinary()))
-            }
+            field.text = "3456"
+            XCTAssertEqual(field.text, "00")
+            field.setMarkedText("3456", selectedRange: NSRange(location: 0, length: 0))
+            XCTAssertEqual(field.text, "00")
+            field.attributedText = NSAttributedString(string: "3456")
+            field.pinFieldChanged()
+            XCTAssertEqual(field.text, "00")
+            XCTAssertEqual(field.actions(forTarget: field, forControlEvent: .editingChanged), ["pinFieldChanged"])
             XCTAssertEqual(contents(field), "12")
         }
 
-        func testNoMoreThan16Digits() {
-            XCTAssertEqual(contents(typed("12345678901234567")), "1234567890123456")
-        }
-
-        func testNothingChangesInTheMiddle() {
-            let field = typed("1234")
-            for range in [(0, 0), (2, 0), (1, 1), (0, 3), (5, 0), (-1, 0), (3, 9), (NSNotFound, 0)] {
-                press("9", into: field, at: NSRange(location: range.0, length: range.1))
-                press("", into: field, at: NSRange(location: range.0, length: range.1))
+        /// A key press left out would make another PIN, and sending it would
+        /// use up a try. So the field is emptied, and isn't ready.
+        func testAKeyPressIsNeverLeftOut() {
+            for text in ["a", " ", "\n", "-", ".", "٣", "３", "½", "🙂"] {
+                let field = typed("1234")
+                press(text, into: field)
+                XCTAssertFalse(field.isReady)
+                XCTAssertEqual(contents(field), "")
+                XCTAssertEqual(ordinary(with: text).text, text)
             }
-            XCTAssertEqual(contents(field), "1234")
+            XCTAssertEqual(contents(typed("1234567890123456")), "1234567890123456")
+            XCTAssertEqual(contents(typed("12345678901234567")), "")
         }
 
-        /// iOS deletes all of a password field when it's opened again.
-        func testDeletingItAll() {
+        func testAChangeAnywhereButTheEndEmptiesIt() {
+            for range in [(0, 0), (2, 0), (1, 1), (0, 3), (5, 0), (-1, 0), (3, 9), (NSNotFound, 0)] {
+                let field = typed("1234")
+                // The field's own rule. Not through `press`: some of these
+                // ranges aren't in any text.
+                field.edit(NSRange(location: range.0, length: range.1), "9")
+                XCTAssertFalse(field.isReady)
+                XCTAssertEqual(contents(field), "")
+            }
+            let field = typed("1234")
+            field.edit(NSRange(location: 1, length: 1), "")
+            XCTAssertEqual(contents(field), "")
+        }
+
+        func testTheCursorStaysAtTheEnd() throws {
+            let field = typed("1234")
+            let start = field.beginningOfDocument
+            field.selectedTextRange = try XCTUnwrap(field.textRange(from: start, to: start))
+            XCTAssertEqual(field.closestPosition(to: .zero).map { field.offset(from: start, to: $0) }, 4)
+            if let selected = field.selectedTextRange {
+                XCTAssertEqual(field.offset(from: start, to: selected.start), 4)
+                XCTAssertEqual(field.offset(from: start, to: selected.end), 4)
+            }
+            press("5", into: field)
+            XCTAssertEqual(contents(field), "12345")
+        }
+
+        /// iOS changes all of a password field when it's opened again.
+        func testChangingAllOfIt() {
             let field = typed("1234")
             press("", into: field, at: NSRange(location: 0, length: 4))
             XCTAssertEqual(contents(field), "")
+            let other = typed("1234")
+            press("9", into: other, at: NSRange(location: 0, length: 4))
+            XCTAssertEqual(contents(other), "9")
+        }
+
+        /// The app's own native code could look for the field inside the view.
+        func testLookingInsideItShowsNothing() {
+            final class Listening: NSObject, UITextFieldDelegate {}
+            let view = CardPinField()
+            "1234".forEach { press(String($0), into: view.field) }
+            let listening = Listening()
+            view.field.delegate = listening
+            XCTAssertFalse(view.field.delegate === listening)
+            press("5", into: view.field)
+            XCTAssertEqual(Mirror(reflecting: view.field).children.count, 0)
+            var dumped = ""
+            dump(view, to: &dumped)
+            XCTAssertFalse(dumped.contains(String(UInt64(0x3132_3334_3500_0000))))
+            XCTAssertEqual(contents(view.field), "12345")
         }
 
         // MARK: Paste, copy, drag
@@ -226,7 +288,29 @@
             XCTAssertEqual(view.field.accessibilityLabel, "the app's words")
         }
 
-        // MARK: Core NFC's errors
+        // MARK: Leaving
+
+        func testWaitingForSatkeepToSettle() async {
+            let name = Notification.Name("satkeep.test.settled")
+            let started = Date()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                NotificationCenter.default.post(name: name, object: nil)
+            }
+            await FirstNotification.of([name, Notification.Name("satkeep.test.never")], within: 60)
+            XCTAssertLessThan(Date().timeIntervalSince(started), 30)
+            // And not for ever.
+            await FirstNotification.of([Notification.Name("satkeep.test.never")], within: 0.1)
+        }
+
+        // MARK: Core NFC
+
+        /// The card's two shortest commands, with no length at the end.
+        func testCoreNfcTakesTheCommandsAsTheyAre() {
+            let select = Data([0x00, 0xA4, 0x04, 0x00, 0x08] + Array("SatoChip".utf8))
+            for command in [select, Data([0xB0, 0x3C, 0x00, 0x00])] {
+                XCTAssertNotNil(NFCISO7816APDU(data: command))
+            }
+        }
 
         private func error(_ code: NFCReaderError.Code) -> Error {
             NSError(domain: NFCErrorDomain, code: code.rawValue)

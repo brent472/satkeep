@@ -215,7 +215,19 @@ final class CardTests: XCTestCase {
     func testLeavingWhileTheCardIsRead() async {
         session.reply = { _ in nil }
         session.onCommand = { [presence] in presence.leave() }
-        await expect(.left) { try await makeEngine(TestPins("1234"), calls(commands: 3)).addCard(words: words) }
+        // Made-up Rust that carries on after an error, which the real one
+        // doesn't.
+        let finished = expectation(description: "Rust's call is over")
+        let stubborn = CardCalls(
+            key: { [key, command] link, _, _ in
+                defer { finished.fulfill() }
+                for _ in 0..<3 { _ = try? link.send(command: command) }
+                return key
+            },
+            status: { _ in throw CardRefusal.Other }
+        )
+        await expect(.left) { try await makeEngine(TestPins("1234"), stubborn).addCard(words: words) }
+        await fulfillment(of: [finished], timeout: 10)
         // The rest was never sent, even after a late answer.
         session.answerHeld(.success(CardAnswer(data: Data(), status: 0x9000)))
         XCTAssertEqual(session.sent.count, 1)
@@ -234,6 +246,16 @@ final class CardTests: XCTestCase {
         presence.answer([false, true])
         await expect(.left) { try await makeEngine(TestPins("1234"), calls()).addCard(words: words) }
         XCTAssertEqual(session.closings, [.done("done")])
+    }
+
+    /// The side button: iOS ends the session while Satkeep is only inactive,
+    /// and a moment later it's in the background.
+    func testLeavingJustAfterTheResultStillGivesNothing() async {
+        presence.whileSettling = { [presence] in presence.leave() }
+        await expect(.left) { try await makeEngine(TestPins("1234"), calls()).addCard(words: words) }
+        session.first = .ended(.failed)
+        await expect(.left) { try await makeEngine(TestPins("1234"), calls()).addCard(words: words) }
+        presence.whileSettling = {}
     }
 
     /// iOS can end the session before Satkeep hears that it was left.
@@ -361,6 +383,18 @@ final class CardTests: XCTestCase {
         let wiped = numbers("1234")
         wiped.wipe()
         XCTAssertNil(wiped.take())
+    }
+
+    func testPrintingTheNumbersShowsNothing() {
+        let pin = numbers("1234")
+        XCTAssertEqual(Mirror(reflecting: pin).children.count, 0)
+        var dumped = ""
+        dump(pin, to: &dumped)
+        for shown in [dumped, String(describing: pin), String(reflecting: pin)] {
+            XCTAssertFalse(shown.contains("1234"))
+            // As one number, which is how it's kept.
+            XCTAssertFalse(shown.contains(String(UInt64(0x3132_3334_0000_0000))))
+        }
     }
 
     // MARK: Waiting
