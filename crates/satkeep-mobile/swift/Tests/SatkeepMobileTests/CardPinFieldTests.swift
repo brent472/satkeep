@@ -280,6 +280,84 @@
             XCTAssertEqual(told, [true, false])
         }
 
+        /// True from the slip until every dot is gone, however many digits
+        /// there were, and told once each way.
+        func testWhetherItNeedsClearingIsTold() {
+            for before in ["", "12", "1234", "1234567890123456"] {
+                let view = CardPinField()
+                before.forEach { press(String($0), into: view.field) }
+                XCTAssertFalse(view.needsClearing)
+                var told: [Bool] = []
+                view.onNeedsClearingChange = { [unowned view] in
+                    told.append($0)
+                    // Whichever is heard first, both are already right.
+                    XCTAssertEqual(view.needsClearing, $0)
+                    XCTAssertFalse(view.isReady)
+                }
+                var ready: [Bool] = []
+                view.onReadyChange = { [unowned view] in
+                    ready.append($0)
+                    XCTAssertTrue(view.needsClearing)
+                }
+                press("a", into: view.field)
+                "56789".forEach { press(String($0), into: view.field) }
+                XCTAssertTrue(view.needsClearing)
+                while let dots = view.field.text?.count, dots > 1 {
+                    press("", into: view.field, at: NSRange(location: dots - 1, length: 1))
+                    XCTAssertTrue(view.needsClearing)
+                }
+                XCTAssertEqual(told, [true])
+                press("", into: view.field, at: NSRange(location: 0, length: 1))
+                XCTAssertFalse(view.needsClearing)
+                XCTAssertEqual(told, [true, false])
+                // It was ready only if there were 4 digits before the slip.
+                XCTAssertEqual(ready, before.count >= 4 ? [false] : [])
+                view.onReadyChange = nil
+                "4321".forEach { press(String($0), into: view.field) }
+                XCTAssertTrue(view.isReady)
+                XCTAssertEqual(told, [true, false])
+            }
+        }
+
+        /// Ordinary typing and deleting never says so, and neither does a PIN
+        /// that's taken.
+        func testItNeedsNoClearingWithoutASlip() {
+            let view = CardPinField()
+            var told: [Bool] = []
+            view.onNeedsClearingChange = { told.append($0) }
+            "12345".forEach { press(String($0), into: view.field) }
+            press("", into: view.field, at: NSRange(location: 4, length: 1))
+            press("", into: view.field, at: NSRange(location: 0, length: 4))
+            "1234".forEach { press(String($0), into: view.field) }
+            XCTAssertEqual(contents(view.field), "1234")
+            XCTAssertFalse(view.needsClearing)
+            XCTAssertEqual(told, [])
+        }
+
+        /// Leaving Satkeep, closing the screen and `addCard` empty it, and then
+        /// there's nothing to clear.
+        func testEmptyingItIsClearingIt() {
+            let ways: [(CardPinField) -> Void] = [
+                { _ in NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil) },
+                { $0.removeFromSuperview() },
+                { $0.field.takeNumbers().wipe() },
+            ]
+            for way in ways {
+                let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+                let view = CardPinField()
+                window.addSubview(view)
+                var told: [Bool] = []
+                view.onNeedsClearingChange = { told.append($0) }
+                press("a", into: view.field)
+                XCTAssertTrue(view.needsClearing)
+                way(view)
+                XCTAssertFalse(view.needsClearing)
+                XCTAssertEqual(told, [true, false])
+                XCTAssertEqual(view.field.text, "")
+                view.removeFromSuperview()
+            }
+        }
+
         func testLeavingSatkeepEmptiesIt() {
             let field = typed("1234")
             NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
