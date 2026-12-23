@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import unittest
 
-from check_publish import check_approval, check_tag, git
+from check_publish import check_approval, check_licence, check_tag, git
 
 TAG = "satkeep-mobile-v1.2.3"
 
@@ -66,6 +66,34 @@ class Tag(unittest.TestCase):
     def test_a_tag_that_is_not_what_was_checked_out(self):
         git(self.repo, "tag", TAG, "merged")
         self.assertIn("isn't satkeep-mobile", check_tag(self.repo, TAG)[0])
+
+
+class Licence(unittest.TestCase):
+    def check(self, **needs):
+        with tempfile.TemporaryDirectory() as repo:
+            packages = [f'[[package]]\nname = "{name}"\nversion = "1.0.0"\ndependencies = {needs[name]}\n' for name in needs]
+            pathlib.Path(repo, "Cargo.lock").write_text("version = 4\n\n" + "\n".join(packages))
+            return check_licence(repo)
+
+    def test_a_library_without_the_card(self):
+        # As in 0.3.0: the card crate is in the workspace, but not in the library.
+        self.assertEqual(self.check(**{"satkeep-mobile": ["satkeep-savings"], "satkeep-savings": [], "satkeep-satochip": ["satkeep-savings"]}), [])
+
+    def test_the_card_in_the_library(self):
+        for needs in [
+            {"satkeep-mobile": ["satkeep-satochip"], "satkeep-satochip": []},
+            {"satkeep-mobile": ["other 1.0.0"], "other": ["satkeep-mobile", "satkeep-satochip 0.1.0"], "satkeep-satochip": []},
+        ]:
+            self.assertIn("isn't settled", self.check(**needs)[0])
+
+    def test_a_lock_file_without_the_library(self):
+        self.assertIn("can't be checked", self.check(**{"satkeep-satochip": []})[0])
+
+    def test_this_repository_today(self):
+        """Fails when the card code leaves the library or its licence is
+        settled. Then this goes, with LICENCE_NOT_SETTLED."""
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        self.assertIn("isn't settled", check_licence(repo)[0])
 
 
 class Approval(unittest.TestCase):

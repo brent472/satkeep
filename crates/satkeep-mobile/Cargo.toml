@@ -1,7 +1,7 @@
 [package]
 name = "satkeep-mobile"
 version = "0.3.0"
-description = "The calls the Satkeep iPhone app makes into satkeep-savings"
+description = "The calls the Satkeep iPhone app makes into satkeep-savings and satkeep-satochip"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -13,6 +13,10 @@ crate-type = ["lib", "staticlib"]
 
 [dependencies]
 satkeep-savings = { path = "../satkeep-savings" }
+# The card, over a link Swift gives. Without its default-off features: no
+# desktop card reader and no simulated card. Nothing is published with it until
+# the licence of its ported code is settled (.github/scripts/check_publish.py).
+satkeep-satochip = { path = "../satkeep-satochip" }
 thiserror.workspace = true
 # The phone key's lock (docs/phone-key-lock.md): the second phone's
 # construction in the backup format, so the same RustCrypto crates and
@@ -32,4 +36,5 @@ zeroize = "1.9.1"
 uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
 
 [dev-dependencies]
+satkeep-satochip = { path = "../satkeep-satochip", features = ["simulated-card"] }
 serde_json = "1.0"

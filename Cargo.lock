@@ -21,6 +21,7 @@ dependencies = [
  "cipher",
  "cpubits",
  "cpufeatures",
+ "zeroize",
 ]
 
 [[package]]
@@ -554,6 +555,7 @@ dependencies = [
  "block-buffer",
  "crypto-common",
  "inout",
+ "zeroize",
 ]
 
 [[package]]
@@ -1585,6 +1587,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "p256",
+ "satkeep-satochip",
  "satkeep-savings",
  "serde_json",
  "sha2",

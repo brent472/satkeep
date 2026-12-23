@@ -15,6 +15,11 @@ import sys
 import tomllib
 
 APPROVER = "brent472"
+LIBRARY = "satkeep-mobile"
+# Has code ported from Satochip's pysatochip, which is under LGPL-3.0. Take
+# this out, by pull request, once how it's licensed is settled: its README,
+# "Where the code comes from". The published file's notices need to match.
+LICENCE_NOT_SETTLED = "satkeep-satochip"
 
 
 def git(repo, *args):
@@ -37,6 +42,28 @@ def check_tag(repo, tag):
     return []
 
 
+def check_licence(repo):
+    """Nothing in the library has a licence that isn't settled."""
+    with open(f"{repo}/Cargo.lock", "rb") as file:
+        packages = tomllib.load(file)["package"]
+    needs = {}
+    for package in packages:
+        # "name", or "name version" where the build has more than one.
+        needs.setdefault(package["name"], set()).update(d.split()[0] for d in package.get("dependencies", []))
+    if LIBRARY not in needs:
+        return [f"Cargo.lock doesn't list {LIBRARY}, so what's in it can't be checked"]
+    # Cargo.lock lists what tests use as well, so this can only refuse too much.
+    inside, left = set(), [LIBRARY]
+    while left:
+        name = left.pop()
+        if name not in inside:
+            inside.add(name)
+            left += needs.get(name, ())
+    if LICENCE_NOT_SETTLED in inside:
+        return [f"the library includes {LICENCE_NOT_SETTLED}, and the licence of its ported code isn't settled"]
+    return []
+
+
 def check_approval(environment):
     """Publishing has to wait for Brent, and only for Brent."""
     reviewers = [
@@ -51,7 +78,7 @@ def check_approval(environment):
 
 
 def main():
-    problems = check_tag(".", sys.argv[1]) + check_approval(json.load(sys.stdin))
+    problems = check_tag(".", sys.argv[1]) + check_licence(".") + check_approval(json.load(sys.stdin))
     for problem in problems:
         print(f"::error::Not publishing: {problem}")
     if not problems:

@@ -18,6 +18,8 @@
 //! It records which commands it ran, and which paths it derived, but never
 //! a command's data: that would hold the PIN.
 
+use std::ops::Range;
+
 use satkeep_savings::bitcoin::NetworkKind;
 use satkeep_savings::bitcoin::bip32::{ChildNumber, DerivationPath, Xpriv};
 use satkeep_savings::bitcoin::hashes::{Hash, sha256};
@@ -49,6 +51,8 @@ pub struct SimulatedCard {
     last_derived: Option<SecretKey>,
     high_s: bool,
     lying: bool,
+    channels: usize,
+    channels_signed: Range<usize>,
     commands: Vec<u8>,
     derived: Vec<DerivationPath>,
 }
@@ -71,6 +75,8 @@ impl SimulatedCard {
             last_derived: None,
             high_s: false,
             lying: false,
+            channels: 0,
+            channels_signed: 0..usize::MAX,
             commands: Vec::new(),
             derived: Vec::new(),
         }
@@ -87,6 +93,23 @@ impl SimulatedCard {
     pub fn lying(mut self) -> Self {
         self.lying = true;
         self
+    }
+
+    /// Signs only these channels (from 0) with its identity key, and the rest
+    /// with some other key: a channel that something else opened.
+    pub fn signing_only_channels(mut self, which: Range<usize>) -> Self {
+        self.channels_signed = which;
+        self
+    }
+
+    /// How many secure channels it has opened.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// Changes the card's identity key, as another card would have.
+    pub fn change_identity(&mut self) {
+        self.authentikey = secret();
     }
 
     /// Takes the card off the reader and puts it back: it forgets the
@@ -131,7 +154,9 @@ impl SimulatedCard {
         let mut answer = chunk(x);
         let signature = self.sign(&session, &answer);
         answer.extend(chunk(&signature));
-        let endorsement = self.sign(&self.authentikey, &answer);
+        let signer = if self.channels_signed.contains(&self.channels) { self.authentikey } else { secret() };
+        self.channels += 1;
+        let endorsement = self.sign(&signer, &answer);
         answer.extend(chunk(&endorsement));
         self.session = Some(session);
         (answer, OK)

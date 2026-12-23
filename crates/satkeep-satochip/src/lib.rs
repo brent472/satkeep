@@ -218,9 +218,10 @@ pub struct Card<T: Transport> {
     transport: T,
     status: Status,
     channel: Option<Channel>,
-    /// The authentikey's signature of the open channel, until the
-    /// authentikey is read and checks it.
-    endorsement: Option<Endorsement>,
+    /// The authentikey's signature of every channel opened before the
+    /// authentikey was known. All of them have to check, not only the last:
+    /// one of them carried the PIN.
+    endorsements: Vec<Endorsement>,
     /// The card's fixed identity key, read once unlocked; every key the card
     /// derives comes signed by it.
     authentikey: Option<PublicKey>,
@@ -269,15 +270,19 @@ impl<T: Transport> Card<T> {
         if second_factor {
             return Err(Error::SecondFactor);
         }
-        Ok(Self { transport, status, channel: None, endorsement: None, authentikey: None })
+        Ok(Self { transport, status, channel: None, endorsements: vec![], authentikey: None })
     }
 
     pub fn status(&self) -> Status {
         self.status
     }
 
-    /// Opens the secure channel and sends `pin` through it. Then reads the
-    /// card's authentikey, and checks it signed the channel.
+    /// Opens the secure channel and sends `pin` through it, once. Then reads
+    /// the card's authentikey, and checks it signed each channel used. That can
+    /// only be known after the PIN is sent, so this can't keep the PIN from a
+    /// false card. But it never succeeds unless one identity key signed every
+    /// channel, the one that carried the PIN included. It doesn't check that
+    /// the key is a genuine card's.
     pub fn unlock(&mut self, pin: &Pin) -> Result<(), Error> {
         let (_, sw) = self.send(INS_VERIFY_PIN, 0x00, 0x00, &pin.0)?;
         match sw {
@@ -295,9 +300,18 @@ impl<T: Transport> Card<T> {
             other => return Err(Error::Refused(other)),
         }
         let authentikey = response::authentikey(&answer)?;
-        if let Some(endorsement) = self.endorsement.take() {
-            endorsement.check(&authentikey)?;
+        let checked = match self.authentikey {
+            // Unlocked before: every channel's signature is already checked.
+            Some(known) if known == authentikey => Ok(()),
+            Some(_) => Err(Error::BadAnswer("another identity key than before")),
+            None => self.endorsements.iter().try_for_each(|endorsement| endorsement.check(&authentikey)),
+        };
+        if checked.is_err() {
+            // The signatures are kept, so unlocking again fails too.
+            self.channel = None;
+            return checked;
         }
+        self.endorsements.clear();
         self.authentikey = Some(authentikey);
         Ok(())
     }
@@ -309,6 +323,13 @@ impl<T: Transport> Card<T> {
         let (master, _) = self.derive(&[])?;
         let (parent, _) = self.derive(&path[..2])?;
         let (key, chain_code) = self.derive(path.as_ref())?;
+        // An answer says neither its path nor its place in the order, so an
+        // earlier one could be given again. The first answer can only be the
+        // master key's, and the second only that or its own, so three
+        // different keys are the right three.
+        if master == parent || parent == key || master == key {
+            return Err(Error::BadAnswer("the same key for two paths"));
+        }
         let xpub = Xpub {
             network: NetworkKind::Test,
             depth: 3,
@@ -393,7 +414,9 @@ impl<T: Transport> Card<T> {
     /// Sends one command through the secure channel, opening it first if
     /// needed, and returns the decrypted answer and the status word. If the
     /// card has lost the channel (it forgets it when reset), opens a new one
-    /// and sends the command again, once, as pysatochip does.
+    /// and sends the command again, once, as pysatochip does. Never the PIN:
+    /// the status word that says so isn't authenticated, so the card may have
+    /// read it, and a second go could use a second try.
     fn send(&mut self, ins: u8, p1: u8, p2: u8, data: &[u8]) -> Result<(Zeroizing<Vec<u8>>, u16), Error> {
         let lc = u8::try_from(data.len()).map_err(|_| Error::BadAnswer("a command too long for the card"))?;
         let mut apdu = Zeroizing::new(vec![CLA, ins, p1, p2, lc]);
@@ -408,9 +431,12 @@ impl<T: Transport> Card<T> {
             let (answer, sw) = self.transport.transmit(&wrapped)?;
             match sw {
                 // Secure channel needed, not open, wrong IV, wrong MAC.
-                0x9C20..=0x9C23 if !retried => {
-                    retried = true;
+                0x9C20..=0x9C23 => {
                     self.channel = None;
+                    if retried || ins == INS_VERIFY_PIN {
+                        return Ok((Zeroizing::new(Vec::new()), sw));
+                    }
+                    retried = true;
                 }
                 OK => return Ok((channel.unwrap(&answer)?, sw)),
                 _ => return Ok((Zeroizing::new(Vec::new()), sw)),
@@ -425,10 +451,9 @@ impl<T: Transport> Card<T> {
             return Err(Error::Refused(sw));
         }
         let (card_key, endorsement) = response::channel_key(&answer)?;
-        match (self.authentikey, endorsement) {
-            (Some(authentikey), Some(endorsement)) => endorsement.check(&authentikey)?,
-            (None, endorsement) => self.endorsement = endorsement,
-            (Some(_), None) => {}
+        match self.authentikey {
+            Some(authentikey) => endorsement.check(&authentikey)?,
+            None => self.endorsements.push(endorsement),
         }
         self.channel = Some(opening.finish(&card_key));
         Ok(())

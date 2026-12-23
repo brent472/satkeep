@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fails if anything outside SatkeepPhoneKey could carry the chip's answer Z,
+if anything public could carry a card's PIN or its messages as numbers or bytes,
 or if anything outside the tests could make the software chip key.
 
     check-phone-key.py SYMBOL_GRAPH_DIR SOURCES_DIR
@@ -10,12 +11,13 @@ package; SOURCES_DIR is Sources/SatkeepMobile. The rules are the reviewer's
 
 - Everything public is agreed. Its top-level names are the public entries of
   calls.txt, UniFFI's conversions for those, and PACKAGE below. Anything else
-  public fails, including the phone key's Rust calls, which
-  internal-phone-key.py made internal.
+  public fails, including the phone key's and the card's Rust calls, which
+  internal-calls.py made internal.
 - Everything public, except UniFFI's conversions for the agreed types, takes
   and gives only the agreed types, text and yes/no (TYPES below). So bytes, a
   key, a shared secret and anything at all (Any, a generic) fail. So does a
-  number, because Z crosses to Rust as four of them: the few that are agreed
+  number, because Z crosses to Rust as four of them and a card's PIN as two:
+  the few that are agreed
   are in AGREED_NUMBERS, each with its whole declaration.
 - No source outside the tests makes a P-256 key in software: no
   P256.KeyAgreement or P256.Signing PrivateKey but SecureEnclave's.
@@ -79,7 +81,7 @@ HASH_VALUE = "var hashValue: Int { get }"
 def agreed_types(calls):
     public, internal = set(), set()
     for line in calls:
-        match = re.match(r"(internal )?(?:struct|enum) (\w+)", line)
+        match = re.match(r"(internal )?(?:struct|enum|protocol|class) (\w+)", line)
         if match:
             (internal if match[1] else public).add(match[2])
         match = re.match(r"(internal )?func (\w+)", line)
@@ -219,6 +221,8 @@ SELF_CALLS = [
     "internal func checkPhoneKey(locked: Data, unlock0: UInt64, unlock1: UInt64, unlock2: UInt64, unlock3: UInt64, expected: PhoneKeyInfo) throws -> PhoneKeyInfo",
     "struct LibraryInfo { version: String, commit: String }",
     "internal struct PhoneKeyInfo { fingerprint: String, savingsKey: String }",
+    "internal func cardKey(link: CardLink, pin0: UInt64, pin1: UInt64) throws -> CardKey",
+    "internal protocol CardLink: AnyObject, Sendable { send(command: Data) throws -> CardAnswer }",
 ]
 
 
@@ -250,6 +254,9 @@ def broken(*added, remove=None):
 
 SELF_TESTS = {
     "a public Rust phone key call": broken(symbol(["checkPhoneKey(locked:unlock0:unlock1:unlock2:unlock3:expected:)"])),
+    "a public Rust card call": broken(symbol(["cardKey(link:pin0:pin1:)"])),
+    "a public card link": broken(symbol(["CardLink"])),
+    "a public card link's call": broken(symbol(["CardLink", "send(command:)"], fragment("typeIdentifier", "Data"))),
     "a call that takes a 64-bit number": broken(symbol(["SatkeepPhoneKey", "create(reason:)"], fragment("typeIdentifier", "UInt64"))),
     "a list of 64-bit numbers": broken(symbol(["PhoneKeyOutcome", "parts"], fragment("text", "["), fragment("typeIdentifier", "UInt64"), fragment("text", "]"))),
     "a count nobody agreed": broken(symbol(["SavingsRulesCheck", "seconds"], *number("let seconds: ", "Int"))),
