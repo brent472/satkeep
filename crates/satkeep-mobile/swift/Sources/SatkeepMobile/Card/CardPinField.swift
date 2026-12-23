@@ -2,8 +2,8 @@
     import UIKit
 
     /// The field a card's PIN is typed into. It says only whether enough digits
-    /// are in it, never which or how many. `SatkeepCard.addCard` takes them
-    /// from the one field on screen.
+    /// are in it, and whether it has to be cleared first, never which digits or
+    /// how many. `SatkeepCard.addCard` takes them from the one field on screen.
     ///
     /// The text and the cursor take the view's `tintColor`. VoiceOver reads the
     /// view's `accessibilityLabel`: the words are the app's.
@@ -16,9 +16,19 @@
         /// Called with `isReady` each time it changes, on the main thread.
         public var onReadyChange: ((Bool) -> Void)?
 
+        /// Whether a key press was refused, and the whole PIN with it. Then the
+        /// owner has to delete every dot and type the PIN again. Never true
+        /// together with `isReady`.
+        public var needsClearing: Bool { field.needsClearing }
+
+        /// Called with `needsClearing` each time it changes, on the main
+        /// thread.
+        public var onNeedsClearingChange: ((Bool) -> Void)?
+
         public init() {
             super.init(frame: .zero)
             field.readyChanged = { [weak self] in self?.onReadyChange?($0) }
+            field.needsClearingChanged = { [weak self] in self?.onNeedsClearingChange?($0) }
             field.translatesAutoresizingMaskIntoConstraints = false
             addSubview(field)
             NSLayoutConstraint.activate([
@@ -48,11 +58,13 @@
         private var numbers = PinNumbers()
         private let typing = PinTyping()
         private(set) var isReady = false
+        private(set) var needsClearing = false
         /// After a key press the field couldn't take: how many dots it shows,
         /// with no digits behind them. 0 when there's been none.
         private var refused = 0
         private var shown: Int { refused > 0 ? refused : numbers.count }
         var readyChanged: (Bool) -> Void = { _ in }
+        var needsClearingChanged: (Bool) -> Void = { _ in }
 
         init() {
             super.init(frame: .zero)
@@ -145,11 +157,13 @@
         private func redraw() {
             super.text = String(repeating: "0", count: shown)
             moveCursorToEnd()
-            let ready = refused == 0 && numbers.count >= PinNumbers.shortest
-            if ready != isReady {
-                isReady = ready
-                readyChanged(ready)
-            }
+            let (wasReady, neededClearing) = (isReady, needsClearing)
+            needsClearing = refused > 0
+            isReady = !needsClearing && numbers.count >= PinNumbers.shortest
+            // Both are set before the app hears of either, so it never sees
+            // one new and one old.
+            if isReady != wasReady { readyChanged(isReady) }
+            if needsClearing != neededClearing { needsClearingChanged(needsClearing) }
         }
 
         @objc func pinFieldChanged() { redraw() }

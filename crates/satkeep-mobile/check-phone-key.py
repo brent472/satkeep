@@ -72,6 +72,8 @@ CALLS = {"SatkeepPhoneKey": PHONE_KEY_CALLS, "SatkeepCard": CARD_CALLS}
 PIN_FIELD = {
     "isReady": {"Bool"},
     "onReadyChange": {"Bool", "Void"},
+    "needsClearing": {"Bool"},
+    "onNeedsClearingChange": {"Bool", "Void"},
     "init()": set(),
     # UIKit's, which Swift makes every view have. It's marked unavailable.
     "init(coder:)": {"NSCoder"},
@@ -234,7 +236,7 @@ def problems(graphs, calls, sources, platform="mac"):
         if name not in seen:
             found.append(f"{name}: agreed, but not in the symbol graph")
     members = {tuple(s["pathComponents"][:2]) for s in public if len(s.get("pathComponents", [])) > 1}
-    expected = CALLS | ({"CardPinField": {"isReady", "onReadyChange"}} if platform == "iphone" else {})
+    expected = CALLS | ({"CardPinField": {name for name in PIN_FIELD if "(" not in name}} if platform == "iphone" else {})
     for top, names in expected.items():
         for name in sorted(names):
             if (top, name) not in members:
@@ -335,6 +337,8 @@ def good_iphone_graph():
         symbol(["CardPinField"], *main_actor, fragment("typeIdentifier", "UIView")),
         symbol(["CardPinField", "isReady"], *main_actor, fragment("typeIdentifier", "Bool")),
         symbol(["CardPinField", "onReadyChange"], fragment("typeIdentifier", "Bool"), fragment("typeIdentifier", "Void")),
+        symbol(["CardPinField", "needsClearing"], *main_actor, fragment("typeIdentifier", "Bool")),
+        symbol(["CardPinField", "onNeedsClearingChange"], fragment("typeIdentifier", "Bool"), fragment("typeIdentifier", "Void")),
         symbol(["CardPinField", "init()"]),
         symbol(["CardPinField", "init(coder:)"], fragment("typeIdentifier", "NSCoder")),
     ]
@@ -396,6 +400,10 @@ IPHONE_TESTS = {
     "a PIN field that counts": broken(symbol(["CardPinField", "count"], fragment("typeIdentifier", "Int")), graph=good_iphone_graph()),
     "a PIN field that tells its text": broken(symbol(["CardPinField", "onReadyChange"], fragment("typeIdentifier", "String"), fragment("typeIdentifier", "Void")), graph=good_iphone_graph()),
     "a PIN field that tells how many": broken(symbol(["CardPinField", "onReadyChange"], fragment("typeIdentifier", "Int"), fragment("typeIdentifier", "Void")), graph=good_iphone_graph()),
+    "a PIN field that says how many to delete": broken(symbol(["CardPinField", "needsClearing"], fragment("typeIdentifier", "Int")), graph=good_iphone_graph()),
+    "a PIN field that says which key was refused": broken(symbol(["CardPinField", "onNeedsClearingChange"], fragment("typeIdentifier", "String"), fragment("typeIdentifier", "Void")), graph=good_iphone_graph()),
+    "a third yes or no": broken(symbol(["CardPinField", "isEmpty"], fragment("typeIdentifier", "Bool")), graph=good_iphone_graph()),
+    "a PIN field that doesn't say it needs clearing": broken(remove=["CardPinField", "needsClearing"], graph=good_iphone_graph()),
     "a PIN field that isn't a plain view": broken(symbol(["CardPinField"], fragment("typeIdentifier", "UITextField")), graph=good_iphone_graph()),
     "the inner text field in public": broken(symbol(["PinTextField"]), graph=good_iphone_graph()),
     "no PIN field": [good_graph()],
