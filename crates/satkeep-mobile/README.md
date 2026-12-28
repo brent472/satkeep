@@ -41,7 +41,7 @@ The design is the app's note (private for now). `card_status` and `card_key` use
 - **An earlier answer given again can't pass for the key:** the same key for two paths is refused.
 - **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card, or something between the phone and the real card that plays a fake one from the start, could learn the PIN and give its own key as the Savings key. The check alone won't protect the PIN: a set-up 0.12 card shows its certificate only after it. That would need the card's identity key remembered from before.
 - **Only `SatkeepCard` uses them** ([below](#satkeepcard)). Nothing with the card has run on a real iPhone yet.
-- **Not published:** nothing with the card code is, until its licence is settled ("Publishing it", below).
+- **Not published:** nothing with the card code is, until the hold on it is taken out ("Publishing it", below).
 
 | Refusal | When | PIN sent? |
 | --- | --- | --- |
@@ -170,7 +170,7 @@ CodeQL scans the package's Swift too, on every pull request, after building the 
 1. **A tag named `satkeep-mobile-v` and the crate's version is pushed.** Nothing else starts the workflow. It stops unless the tag is that version, on one of `main`'s own commits. A commit inside a pull request's branch doesn't count, even after merging.
 2. **Brent approves the run on GitHub,** after the build and tests pass. The run's page shows the commit and the SHA-256 first.
 
-**Held for now: nothing with the card code is published.** `satkeep-satochip` has code ported from Satochip's `pysatochip` (LGPL-3.0), and how that's licensed is being settled with Satochip ([its README](../satkeep-satochip/README.md#where-the-code-comes-from)). `check_publish.py` stops the workflow before building while that crate is in the library. So no new version can be published from `main` until it's settled, not even one without a change to the card. 0.3.0, already published, doesn't have the card code. Once it's settled, a pull request takes the block out and makes the notices match.
+**Held for now: nothing with the card code is published.** `satkeep-satochip` has code ported from Satochip's `pysatochip`. Satochip gave permission on 24 December 2026 to distribute that port under the MIT licence ([its README](../satkeep-satochip/README.md#where-the-code-comes-from)). The hold itself is still there: `check_publish.py` stops the workflow before building while that crate is in the library. So no new version can be published from `main` yet, not even one without a change to the card. 0.3.0, already published, doesn't have the card code. The next pull request takes the hold out and makes the notices match.
 
 **What that stops, and what it doesn't.** It stops a release by mistake, and one from the wrong commit. It can't stop someone who has Brent's GitHub login: they could approve a run, make a release by hand, or tag a commit with a changed workflow. Tools signed in as Brent on his PC, Claude included, could too. They're held back by their instructions, not by GitHub. So the reviewer checks every file (below), and the app repo takes a new SHA-256 only by pull request.
 
@@ -294,7 +294,7 @@ It runs in CI on every pull request and when the library is published, because b
 | `uniffi`'s generator, in [`satkeep-mobile-bindgen`](../satkeep-mobile-bindgen/) | Writes the Swift when the library is built. It's in a crate of its own so it stays out of the phone's library | MPL-2.0 |
 
 | `p256` 0.14.0, `hkdf` 0.13.0, `chacha20poly1305` 0.11.0, `sha2` 0.11.1, `hmac` 0.13.0, `zeroize` 1.9.1 | The phone key's lock ([`docs/phone-key-lock.md`](../../docs/phone-key-lock.md)). The same RustCrypto crates and versions as `satkeep-backup`'s second phone, already in the build; none is new to it. P-256 is the only curve the iPhone's secure chip offers | Apache-2.0 OR MIT; `zeroize` too |
-| `satkeep-satochip`, ours (+ `aes` 0.9.2, `cbc` 0.2.1, `block-padding` 0.4.2) | The card calls. The three outside crates are AES-128-CBC for the card's secure channel: new to the phone's library, already in the workspace and in `satkeep`. Its other features, the desktop card reader and the simulated card, stay out (`check-phone-crates.sh`) | Its ported code: being settled. The three: Apache-2.0 OR MIT |
+| `satkeep-satochip`, ours (+ `aes` 0.9.2, `cbc` 0.2.1, `block-padding` 0.4.2) | The card calls. The three outside crates are AES-128-CBC for the card's secure channel: new to the phone's library, already in the workspace and in `satkeep`. Its other features, the desktop card reader and the simulated card, stay out (`check-phone-crates.sh`) | MIT, its ported code with Satochip's permission. The three: Apache-2.0 OR MIT |
 
 `uniffi` and its generator are pinned to exactly the same version, because the two sides must match. MPL-2.0 asks us to share any change to UniFFI's own files. We make none.
 

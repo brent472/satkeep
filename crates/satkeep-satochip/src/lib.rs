@@ -1,3 +1,5 @@
+// Portions ported from pysatochip (https://github.com/Toporin/pysatochip), Copyright (c) Toporin / Satochip, used under the MIT licence with permission.
+
 //! A Satochip card as DEVICE, the second key of a Satkeep Savings wallet.
 //! Test networks only. Both Savings shapes, both P2WSH and signed with ECDSA,
 //! which the test cards' applet (v0.12) can do: plain Savings
@@ -13,9 +15,10 @@
 //! `card_bip32_get_extendedkey`, `card_bip32_get_xpub` and
 //! `card_sign_transaction_hash`).
 //!
-//! Licence: pysatochip is Satochip's, published under LGPL-3.0. How this
-//! ported code is licensed is being settled with Satochip (this crate's
-//! README, "Where the code comes from").
+//! Licence: MIT, with Satochip's permission, given by email on 24 December
+//! 2026. pysatochip itself stays under LGPL-3.0. The line at the top of this
+//! file is Satochip's one condition, so it stays, word for word (this
+//! crate's README, "Where the code comes from").
 //!
 //! In three steps:
 //!
