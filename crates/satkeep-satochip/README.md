@@ -242,6 +242,21 @@ What Satochip told Brent in reply to gate 0 of the upgrade plan. **These are Sat
    - **One staged key per session.** Staging another key replaces the first, so each coin's key is staged, then signed, before the next.
 5. **No seed made on the card,** in any version. **v0.16 adds `INS_GET_RANDOM` (`0x30`),** random bytes from the card's own generator, which a host could use when making a seed. The seed question stays open (Findings, 5).
 
+### Satochip's answers (24 December 2026)
+
+What Satochip told Brent in reply to the questions in [`docs/phone-key-backup.md`](../../docs/phone-key-backup.md) (3.3), in our words. **These are Satochip's statements, not checked on a card here.**
+
+1. **The chain code from `0x6D` won't change.** It's standard BIP32: the same seed and path give the same one in every version of the applet. But software treats chain codes as public, so a path used for a secret has to be used for nothing else, with every step hardened.
+2. **ECDSA nonces come from the chip,** and have to be treated as random. So **never derive a secret from a signature.** Signing payments isn't affected.
+3. **The chip, and a stolen card in a lab:**
+   - v0.12 shop cards use NXP's J3R180. Satochip knows of no independent lab test of getting keys out of it.
+   - v0.12 keeps the keys it has derived in the card's lasting memory, encrypted with an AES key that's also on the card. v0.16 no longer keeps them.
+   - The applet's HMAC-SHA512 runs in software. For someone holding the card, that's a possible side channel: a way to learn a key by measuring the chip while it works.
+   - So v0.16 is the better base for a Satkeep card.
+4. **An HMAC command behind the PIN, and a seed made on the card:** Satochip welcomes both, but promises neither for the cards planned for early 2027.
+5. **A second applet** is possible on a custom card, if it's loaded before the card is locked. Each applet keeps its own PIN.
+6. **iPhone:** their Swift SDK supports v0.12 over NFC, including `0x6D` with up to ten steps. They gave no timing. To measure it, use a path the card has never been asked for, because v0.12 remembers the ones it has.
+
 ### Findings
 
 #### 1. Applet version
@@ -358,7 +373,7 @@ The probe doesn't run the tries out, since that would lock the card.
   - The probe does the next best thing: 32 random bytes, made in memory on the PC, handed to the card once through the secure channel, and never shown or kept. Nobody can ever see that card's seed.
   - **Brent's decision (11 December 2026):**
     - **For this test card,** a seed made by the PC is fine.
-    - **The real product still needs a decision.** Satochip's answer (16 December 2026): no on-card seed in any version, but v0.16 adds `INS_GET_RANDOM` (`0x30`), the card's own random bytes. If the phone made the card's seed at setup, the phone would briefly hold 2 of the 3 Savings keys: its own phone key, and the card's seed until it's handed over and wiped. Together those can move Savings. The brief's rule is that no one key, or one place, can move Savings alone. So this needs a decision, then the outside review.
+    - **The real product still needs a decision.** Satochip's answer (16 December 2026): no on-card seed in any version, but v0.16 adds `INS_GET_RANDOM` (`0x30`), the card's own random bytes. On 24 December 2026 it said a seed made on the card would be welcome, but isn't promised for early 2027's cards. If the phone made the card's seed at setup, the phone would briefly hold 2 of the 3 Savings keys: its own phone key, and the card's seed until it's handed over and wiped. Together those can move Savings. The brief's rule is that no one key, or one place, can move Savings alone. So this needs a decision, then the outside review.
 - **The secure channel:**
   - It's required for every command except GET STATUS and the two that open the channel.
   - It uses ECDH on secp256k1, then AES-128-CBC and HMAC-SHA1 with a counter against replays.
