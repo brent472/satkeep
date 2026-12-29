@@ -1,11 +1,14 @@
+// Portions ported from pysatochip (https://github.com/Toporin/pysatochip), Copyright (c) Toporin / Satochip, used under the MIT licence with permission.
+
 //! Reading the card's signed answers: ported from pysatochip 0.18.10's
 //! `CardDataParser.py` (`parse_initiate_secure_channel`,
 //! `parse_bip32_get_authentikey`, `parse_bip32_get_extendedkey` and
 //! `get_pubkey_from_signature`).
 //!
-//! Licence: pysatochip is Satochip's, published under LGPL-3.0. How this
-//! ported code is licensed is being settled with Satochip (this crate's
-//! README, "Where the code comes from").
+//! Licence: MIT, with Satochip's permission, given by email on 24 December
+//! 2026. pysatochip itself stays under LGPL-3.0. The line at the top of this
+//! file is Satochip's one condition, so it stays, word for word (this
+//! crate's README, "Where the code comes from").
 //!
 //! The card sends a public key as its x-coordinate only, signed by the key
 //! itself: the y-coordinate is whichever of the two that makes the signature

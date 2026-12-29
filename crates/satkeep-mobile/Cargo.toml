@@ -14,8 +14,9 @@ crate-type = ["lib", "staticlib"]
 [dependencies]
 satkeep-savings = { path = "../satkeep-savings" }
 # The card, over a link Swift gives. Without its default-off features: no
-# desktop card reader and no simulated card. Nothing is published with it until
-# the licence of its ported code is settled (.github/scripts/check_publish.py).
+# desktop card reader and no simulated card. Its ported code is under the MIT
+# licence, with Satochip's permission. Nothing is published with it until
+# .github/scripts/check_publish.py stops holding it back.
 satkeep-satochip = { path = "../satkeep-satochip" }
 thiserror.workspace = true
 # The phone key's lock (docs/phone-key-lock.md): the second phone's

@@ -16,9 +16,10 @@ import tomllib
 
 APPROVER = "brent472"
 LIBRARY = "satkeep-mobile"
-# Has code ported from Satochip's pysatochip, which is under LGPL-3.0. Take
-# this out, by pull request, once how it's licensed is settled: its README,
-# "Where the code comes from". The published file's notices need to match.
+# Has code ported from Satochip's pysatochip. Satochip gave permission by email
+# on 24 December 2026 to use, change and distribute that port under the MIT
+# licence: its README, "Where the code comes from". Still held here until a pull
+# request of its own takes this out and makes the published file's notices match.
 LICENCE_NOT_SETTLED = "satkeep-satochip"
 
 

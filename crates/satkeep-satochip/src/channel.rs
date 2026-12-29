@@ -1,10 +1,13 @@
+// Portions ported from pysatochip (https://github.com/Toporin/pysatochip), Copyright (c) Toporin / Satochip, used under the MIT licence with permission.
+
 //! The Satochip secure channel, the host's side: ported from pysatochip
 //! 0.18.10 (`SecureChannel.py`, and `card_encrypt_secure_channel` and
 //! `card_decrypt_secure_channel` in `CardConnector.py`).
 //!
-//! Licence: pysatochip is Satochip's, published under LGPL-3.0. How this
-//! ported code is licensed is being settled with Satochip (this crate's
-//! README, "Where the code comes from").
+//! Licence: MIT, with Satochip's permission, given by email on 24 December
+//! 2026. pysatochip itself stays under LGPL-3.0. The line at the top of this
+//! file is Satochip's one condition, so it stays, word for word (this
+//! crate's README, "Where the code comes from").
 //!
 //! - The host sends a fresh session key; the card answers with its own,
 //!   signed (see [`crate::response::channel_key`]).
