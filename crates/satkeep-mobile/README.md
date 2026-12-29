@@ -41,7 +41,7 @@ The design is the app's note (private for now). `card_status` and `card_key` use
 - **An earlier answer given again can't pass for the key:** the same key for two paths is refused.
 - **It doesn't check that the card is genuine.** That's needed before real bitcoin. Until then a fake card, or something between the phone and the real card that plays a fake one from the start, could learn the PIN and give its own key as the Savings key. The check alone won't protect the PIN: a set-up 0.12 card shows its certificate only after it. That would need the card's identity key remembered from before.
 - **Only `SatkeepCard` uses them** ([below](#satkeepcard)). Nothing with the card has run on a real iPhone yet.
-- **Not in a published version yet:** 0.3.0 doesn't have it.
+- **Published from 0.4.0.** 0.3.0 and earlier don't have it.
 
 | Refusal | When | PIN sent? |
 | --- | --- | --- |
@@ -184,7 +184,7 @@ CodeQL scans the package's Swift too, on every pull request, after building the 
 1. **A tag named `satkeep-mobile-v` and the crate's version is pushed.** Nothing else starts the workflow. It stops unless the tag is that version, on one of `main`'s own commits. A commit inside a pull request's branch doesn't count, even after merging.
 2. **Brent approves the run on GitHub,** after the build and tests pass. The run's page shows the commit and the SHA-256 first.
 
-**The card code can be published** since 24 December 2026, when Satochip gave permission to distribute the port of its `pysatochip` under the MIT licence ([`satkeep-satochip`'s README](../satkeep-satochip/README.md#where-the-code-comes-from)). `check_publish.py` stopped every release until that was settled. 0.3.0, the last one published, doesn't have the card code.
+**The card code can be published** since 24 December 2026, when Satochip gave permission to distribute the port of its `pysatochip` under the MIT licence ([`satkeep-satochip`'s README](../satkeep-satochip/README.md#where-the-code-comes-from)). `check_publish.py` stopped every release until that was settled. 0.4.0 is the first published version with the card code.
 
 **What that stops, and what it doesn't.** It stops a release by mistake, and one from the wrong commit. It can't stop someone who has Brent's GitHub login: they could approve a run, make a release by hand, or tag a commit with a changed workflow. Tools signed in as Brent on his PC, Claude included, could too. They're held back by their instructions, not by GitHub. So the reviewer checks every file (below), and the app repo takes a new SHA-256 only by pull request.
 
