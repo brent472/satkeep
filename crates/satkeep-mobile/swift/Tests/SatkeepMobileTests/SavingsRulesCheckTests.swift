@@ -49,7 +49,7 @@ final class SavingsRulesCheckTests: XCTestCase {
 
     func testItGivesTheLibrarysVersionAndCommit() throws {
         let result = try checkSavingsRules()
-        XCTAssertEqual(result.version, "0.3.0")
+        XCTAssertEqual(result.version, "0.4.0")
         // build.sh always says which commit.
         XCTAssertNotNil(result.commit.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
     }
