@@ -162,7 +162,8 @@ final class CardReading<T>: @unchecked Sendable {
             do {
                 self.finish(.success(try self.call(link)), .done(self.words.done))
             } catch {
-                self.finish(.failure(CardFailure(error)), .failed(self.words.failed))
+                let failure = CardFailure(error)
+                self.finish(.failure(failure), failure.outcome.isTheCardsNo ? .refused : .failed(self.words.failed))
             }
         }
     }
@@ -259,6 +260,21 @@ final class SessionLink: CardLink, @unchecked Sendable {
 }
 
 // MARK: - Outcomes
+
+extension CardOutcome {
+    /// The card was read, and it or its status says no. The sheet then closes
+    /// with no line, and the app's screen says why (Section 19, "the card said
+    /// no"). Every name is listed, so a new one has to be put on a side.
+    var isTheCardsNo: Bool {
+        switch self {
+        case .wrongPin, .oneTryLeft, .blocked, .notSatochip, .tooOld, .notSetUp, .noSeed, .secondFactor:
+            return true
+        case .moved, .ended, .badAnswer, .randomFailed, .other, .pinShape,
+            .cancelled, .timedOut, .noNfc, .busy, .left, .failed:
+            return false
+        }
+    }
+}
 
 extension CardFailure {
     init(_ outcome: CardOutcome) {

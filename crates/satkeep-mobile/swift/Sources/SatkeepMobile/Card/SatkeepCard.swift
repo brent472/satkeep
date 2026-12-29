@@ -41,7 +41,8 @@ public struct CardWords: Equatable, Sendable {
     public let reading: String
     /// When it has read it.
     public let done: String
-    /// When it couldn't.
+    /// When it couldn't. Not when the card was read and said no, such as to a
+    /// wrong PIN: then the sheet closes with no line.
     public let failed: String
 
     public init(ready: String, reading: String, done: String, failed: String) {

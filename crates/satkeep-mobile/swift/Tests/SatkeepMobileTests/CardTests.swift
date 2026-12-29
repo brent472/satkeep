@@ -92,6 +92,7 @@ final class CardTests: XCTestCase {
         }
         await expect(.oneTryLeft) { try await makeEngine(TestPins("1234567890123456"), .rust).addCard(words: words) }
         XCTAssertEqual(session.sent.count, 2)
+        XCTAssertEqual(session.closings, [.refused])
     }
 
     // MARK: Refused before the sheet
@@ -139,22 +140,41 @@ final class CardTests: XCTestCase {
 
     // MARK: Every outcome
 
-    func testEveryRefusalHasItsOutcomeAndTheFailedLine() async {
-        let refusals: [(CardRefusal, CardOutcome, UInt8?)] = [
-            (.PinShape, .pinShape, nil), (.NotSatochip, .notSatochip, nil), (.TooOld, .tooOld, nil),
-            (.NotSetUp, .notSetUp, nil), (.NoSeed, .noSeed, nil), (.SecondFactor, .secondFactor, nil),
-            (.Blocked, .blocked, nil), (.OneTryLeft, .oneTryLeft, nil), (.WrongPin(triesLeft: 4), .wrongPin, 4),
-            (.WrongPin(triesLeft: nil), .wrongPin, nil), (.Moved, .moved, nil), (.Ended, .ended, nil),
-            (.BadAnswer, .badAnswer, nil), (.RandomFailed, .randomFailed, nil), (.Other, .other, nil),
-        ]
+    /// The card was read and said no: the sheet has no line, and never the
+    /// failed one, which would send the owner to try again.
+    func testTheCardSayingNoClosesTheSheetWithNoLine() async {
+        await expectClosing(
+            .refused,
+            [
+                (.NotSatochip, .notSatochip, nil), (.TooOld, .tooOld, nil), (.NotSetUp, .notSetUp, nil),
+                (.NoSeed, .noSeed, nil), (.SecondFactor, .secondFactor, nil), (.Blocked, .blocked, nil),
+                (.OneTryLeft, .oneTryLeft, nil), (.WrongPin(triesLeft: 4), .wrongPin, 4),
+                (.WrongPin(triesLeft: nil), .wrongPin, nil),
+            ])
+    }
+
+    func testAReadThatFailedKeepsTheFailedLine() async {
+        await expectClosing(
+            .failed("failed"),
+            [
+                (.Moved, .moved, nil), (.Ended, .ended, nil), (.BadAnswer, .badAnswer, nil),
+                (.RandomFailed, .randomFailed, nil), (.Other, .other, nil), (.PinShape, .pinShape, nil),
+            ])
+    }
+
+    /// Each refusal has its own outcome, from both calls, and closes the sheet
+    /// this way, once.
+    private func expectClosing(_ closing: Closing, _ refusals: [(CardRefusal, CardOutcome, UInt8?)]) async {
         for (refusal, outcome, triesLeft) in refusals {
             let reader = TestReader()
             let pins = TestPins("1234")
             let refusing = CardCalls(key: { _, _, _ in throw refusal }, status: { _ in throw refusal })
             let engine = CardEngine(reader: reader, pins: pins, presence: presence, calls: refusing)
             await expect(outcome, triesLeft: triesLeft) { try await engine.addCard(words: words) }
-            XCTAssertEqual(reader.session.closings, [.failed("failed")])
+            XCTAssertEqual(reader.session.closings, [closing], "\(outcome)")
             XCTAssertNil(pins.typed?.take())
+            await expect(outcome, triesLeft: triesLeft) { try await engine.checkCard(words: words) }
+            XCTAssertEqual(reader.session.closings, [closing, closing], "\(outcome)")
         }
     }
 
@@ -162,6 +182,7 @@ final class CardTests: XCTestCase {
         struct Surprise: Error {}
         let surprising = CardCalls(key: { _, _, _ in throw Surprise() }, status: { _ in throw Surprise() })
         await expect(.failed) { try await makeEngine(TestPins("1234"), surprising).addCard(words: words) }
+        XCTAssertEqual(session.closings, [.failed("failed")])
     }
 
     func testTheSheetEndingBeforeACardSaysWhy() async {

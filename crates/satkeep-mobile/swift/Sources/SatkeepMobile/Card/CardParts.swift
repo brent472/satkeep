@@ -46,6 +46,8 @@ enum Closing: Equatable {
     case done(String)
     /// With iOS's warning sign.
     case failed(String)
+    /// The card said no: no line, and never iOS's tick.
+    case refused
     case quietly
 }
 
@@ -114,6 +116,11 @@ enum CardChoice {
                     self.session?.invalidate()
                 case .failed(let message):
                     self.session?.invalidate(errorMessage: message)
+                case .refused:
+                    // Without an error message, iOS shows its tick, as if it
+                    // had worked. So an empty one, over an empty line.
+                    self.session?.alertMessage = ""
+                    self.session?.invalidate(errorMessage: "")
                 case .quietly:
                     self.session?.invalidate()
                 }
