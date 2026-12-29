@@ -31,6 +31,15 @@ public enum SatkeepCard {
     public static func checkCardForTest(words: CardWords) async throws -> CardCheck {
         try await CardEngine.real.checkCard(words: words)
     }
+
+    /// Shows how iOS's sheet closes when a card says no, without a wrong PIN:
+    /// does what `checkCardForTest` does, then closes the sheet as a refusal
+    /// closes it. Sends no PIN, and leaves the PIN field alone. For the test
+    /// app only: before real bitcoin it's compiled out. Throws only a
+    /// `CardFailure`.
+    public static func showRefusedSheetForTest(words: CardWords) async throws -> CardCheck {
+        try await CardEngine.real.showRefusedSheet(words: words)
+    }
 }
 
 /// The four lines iOS's card sheet shows, in the app's words.
@@ -41,7 +50,8 @@ public struct CardWords: Equatable, Sendable {
     public let reading: String
     /// When it has read it.
     public let done: String
-    /// When it couldn't.
+    /// When it couldn't. Not when the card was read and said no, such as to a
+    /// wrong PIN: then the sheet closes with no line.
     public let failed: String
 
     public init(ready: String, reading: String, done: String, failed: String) {

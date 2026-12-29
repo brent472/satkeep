@@ -66,7 +66,7 @@ PHONE_KEY_CALLS = {
     "checkAgainForTest(reason:)",
 }
 # SatkeepCard's calls: docs/app-card.md, "The Swift package: SatkeepCard".
-CARD_CALLS = {"available()", "addCard(words:)", "checkCardForTest(words:)"}
+CARD_CALLS = {"available()", "addCard(words:)", "checkCardForTest(words:)", "showRefusedSheetForTest(words:)"}
 CALLS = {"SatkeepPhoneKey": PHONE_KEY_CALLS, "SatkeepCard": CARD_CALLS}
 # The PIN field's members, and the only types each may name.
 PIN_FIELD = {
@@ -411,6 +411,8 @@ SELF_TESTS = {
     "an extra card call": broken(symbol(["SatkeepCard", "sign(words:)"])),
     "a card call that takes the PIN as a number": broken(symbol(["SatkeepCard", "addCard(words:)"], fragment("typeIdentifier", "CardWords"), fragment("typeIdentifier", "UInt64"))),
     "a card call missing": broken(remove=["SatkeepCard", "addCard(words:)"]),
+    "the refused sheet missing": broken(remove=["SatkeepCard", "showRefusedSheetForTest(words:)"]),
+    "the refused sheet taking a number": broken(symbol(["SatkeepCard", "showRefusedSheetForTest(words:)"], fragment("typeIdentifier", "CardWords"), fragment("typeIdentifier", "UInt64"))),
     "card keys with the PIN beside them": broken(dict(symbol(["CardPublicKeys", "pin"], fragment("typeIdentifier", "String")),
                                                       kind={"identifier": "swift.property"})),
     "card keys with a call that gives text": broken(symbol(["CardPublicKeys", "pin()"], fragment("typeIdentifier", "String"))),
