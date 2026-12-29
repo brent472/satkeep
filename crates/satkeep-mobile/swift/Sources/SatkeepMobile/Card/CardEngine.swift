@@ -31,7 +31,7 @@ final class CardEngine: @unchecked Sendable {
         defer { pin.wipe() }
         // Rust checks it too, but only once a card is there.
         guard pin.count >= PinNumbers.shortest else { throw CardFailure(.pinShape) }
-        let key = try await read(words, over: pin.wipe) { [calls] link in
+        let key = try await read(words, .done(words.done), over: pin.wipe) { [calls] link in
             guard let numbers = pin.take() else { throw CardFailure(.failed) }
             return try calls.key(link, numbers.0, numbers.1)
         }
@@ -39,19 +39,30 @@ final class CardEngine: @unchecked Sendable {
     }
 
     func checkCard(words: CardWords) async throws -> CardCheck {
+        try await status(words, .done(words.done))
+    }
+
+    func showRefusedSheet(words: CardWords) async throws -> CardCheck {
+        try await status(words, .refused)
+    }
+
+    /// The card's status, with no PIN. `closing` is how the sheet closes once
+    /// it has been read.
+    private func status(_ words: CardWords, _ closing: Closing) async throws -> CardCheck {
         guard words.areAllThere, start() else { throw CardFailure(.failed) }
         defer { stop() }
-        let status = try await read(words) { [calls] link in try calls.status(link) }
+        let status = try await read(words, closing) { [calls] link in try calls.status(link) }
         return CardCheck(version: status.version, triesLeft: status.triesLeft)
     }
 
-    /// One session, one card, one call to Rust. `over` is called as soon as the
-    /// session has its result.
+    /// One session, one card, one call to Rust. `closing` is how the sheet
+    /// closes if that works. `over` is called as soon as the session has its
+    /// result.
     private func read<T>(
-        _ words: CardWords, over: () -> Void = {}, _ call: @escaping (CardLink) throws -> T
+        _ words: CardWords, _ closing: Closing, over: () -> Void = {}, _ call: @escaping (CardLink) throws -> T
     ) async throws -> T {
         guard reader.isAvailable else { throw CardFailure(.noNfc) }
-        let reading = CardReading(session: reader.newSession(), words: words, call: call)
+        let reading = CardReading(session: reader.newSession(), words: words, closing: closing, call: call)
         // Watched from before the first look, so leaving is never missed.
         let stopWatching = presence.watch { reading.leave() }
         defer { stopWatching() }
@@ -106,6 +117,8 @@ private let cardQueue = DispatchQueue(label: "satkeep.card", qos: .userInitiated
 final class CardReading<T>: @unchecked Sendable {
     private let session: ReadingSession
     private let words: CardWords
+    /// How the sheet closes if the call works.
+    private let closing: Closing
     private let call: (CardLink) throws -> T
 
     private let lock = NSLock()
@@ -114,9 +127,12 @@ final class CardReading<T>: @unchecked Sendable {
     private var link: SessionLink?
     private var left = false
 
-    init(session: ReadingSession, words: CardWords, call: @escaping (CardLink) throws -> T) {
+    init(
+        session: ReadingSession, words: CardWords, closing: Closing, call: @escaping (CardLink) throws -> T
+    ) {
         self.session = session
         self.words = words
+        self.closing = closing
         self.call = call
     }
 
@@ -160,7 +176,7 @@ final class CardReading<T>: @unchecked Sendable {
         session.show(words.reading)
         cardQueue.async {
             do {
-                self.finish(.success(try self.call(link)), .done(self.words.done))
+                self.finish(.success(try self.call(link)), self.closing)
             } catch {
                 let failure = CardFailure(error)
                 self.finish(.failure(failure), failure.outcome.isTheCardsNo ? .refused : .failed(self.words.failed))

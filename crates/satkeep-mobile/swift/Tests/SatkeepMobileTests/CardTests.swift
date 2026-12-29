@@ -83,6 +83,38 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(check, CardCheck(version: "0.12-0.5", triesLeft: 3))
     }
 
+    /// How the sheet looks when a card says no, with no wrong PIN: the same
+    /// close as a real refusal, and nothing else is different from a check.
+    func testShowingTheRefusedSheetTakesNoPin() async throws {
+        let pins = TestPins("1234")
+        let check = try await makeEngine(pins, calls()).showRefusedSheet(words: words)
+        XCTAssertEqual(check, CardCheck(version: "0.12-0.5", triesLeft: 5))
+        XCTAssertEqual(session.steps, [.begin("ready"), .show("reading"), .sent(command), .close(.refused)])
+        XCTAssertEqual(pins.takes, 0)
+        XCTAssertEqual(pins.typed?.count, 4)
+    }
+
+    /// The real library sends the card the same commands for both, and no
+    /// more: which applet, then its status.
+    func testRustItselfOnlyReadsTheStatusForTheRefusedSheet() async throws {
+        var sent: [[Data]] = []
+        for shows in [false, true] {
+            let reader = TestReader()
+            reader.session.reply = {
+                $0.first == 0x00
+                    ? .success(CardAnswer(data: Data(), status: 0x9000))
+                    : .success(CardAnswer(data: Data([0, 12, 0, 5, 3, 1, 5, 1, 0, 1, 1, 1, 0]), status: 0x9000))
+            }
+            let engine = CardEngine(reader: reader, pins: TestPins(nil), presence: presence, calls: .rust)
+            let check = try await shows ? engine.showRefusedSheet(words: words) : engine.checkCard(words: words)
+            XCTAssertEqual(check, CardCheck(version: "0.12-0.5", triesLeft: 3))
+            XCTAssertEqual(reader.session.closings, [shows ? .refused : .done("done")])
+            sent.append(reader.session.sent)
+        }
+        XCTAssertEqual(sent[0].count, 2)
+        XCTAssertEqual(sent[0], sent[1])
+    }
+
     /// Rust takes the PIN's shape, then stops at a card with one try left.
     func testRustItselfTakesThePinAndRefusesTheLastTry() async {
         session.reply = {
@@ -108,6 +140,7 @@ final class CardTests: XCTestCase {
             let pins = TestPins("1234")
             await expect(.failed) { try await makeEngine(pins, calls()).addCard(words: words) }
             await expect(.failed) { try await makeEngine(pins, calls()).checkCard(words: words) }
+            await expect(.failed) { try await makeEngine(pins, calls()).showRefusedSheet(words: words) }
             XCTAssertEqual(pins.takes, 0)
         }
         XCTAssertEqual(reader.sessions, 0)
@@ -136,6 +169,7 @@ final class CardTests: XCTestCase {
         XCTAssertFalse(SatkeepCard.available())
         await expect(.failed) { try await SatkeepCard.addCard(words: words) }
         await expect(.noNfc) { try await SatkeepCard.checkCardForTest(words: words) }
+        await expect(.noNfc) { try await SatkeepCard.showRefusedSheetForTest(words: words) }
     }
 
     // MARK: Every outcome
@@ -162,7 +196,7 @@ final class CardTests: XCTestCase {
             ])
     }
 
-    /// Each refusal has its own outcome, from both calls, and closes the sheet
+    /// Each refusal has its own outcome, from every call, and closes the sheet
     /// this way, once.
     private func expectClosing(_ closing: Closing, _ refusals: [(CardRefusal, CardOutcome, UInt8?)]) async {
         for (refusal, outcome, triesLeft) in refusals {
@@ -174,7 +208,8 @@ final class CardTests: XCTestCase {
             XCTAssertEqual(reader.session.closings, [closing], "\(outcome)")
             XCTAssertNil(pins.typed?.take())
             await expect(outcome, triesLeft: triesLeft) { try await engine.checkCard(words: words) }
-            XCTAssertEqual(reader.session.closings, [closing, closing], "\(outcome)")
+            await expect(outcome, triesLeft: triesLeft) { try await engine.showRefusedSheet(words: words) }
+            XCTAssertEqual(reader.session.closings, [closing, closing, closing], "\(outcome)")
         }
     }
 
@@ -296,6 +331,7 @@ final class CardTests: XCTestCase {
         await waitUntil { !session.steps.isEmpty }
         await expect(.failed) { try await engine.addCard(words: words) }
         await expect(.failed) { try await engine.checkCard(words: words) }
+        await expect(.failed) { try await engine.showRefusedSheet(words: words) }
         XCTAssertEqual(pins.takes, 1)
         XCTAssertEqual(session.steps, [.begin("ready")])
         // The first goes on, and then there's room for another.
