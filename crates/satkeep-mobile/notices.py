@@ -5,7 +5,8 @@
 
 FOLDER gets THIRD-PARTY-NOTICES.txt, with every outside crate in the library
 for those targets, its licence and the licence files it came with, and
-RUST-LIBRARY-NOTICES.html, Rust's own notice for its standard library. It
+RUST-LIBRARY-NOTICES.html, Rust's own notice for its standard library. The
+first file also has Satochip's notice for the code we ported from them. It
 stops if it can't find a crate's text, so a new crate can't go out without.
 """
 
@@ -35,13 +36,23 @@ WITHOUT_A_FILE = {
 # Also in folders inside a crate, such as secp256k1-sys' own copy of libsecp256k1.
 LICENCE_FILE = re.compile(r"((un)?licen[cs]e|copying|copyright|notice|authors|patents)([-_.].*)?", re.I)
 
+# Our own files with code ported from Satochip's pysatochip. Each starts with
+# the notice they asked for (satkeep-satochip's README and tests/licence.rs).
+PORTED = ["channel.rs", "response.rs", "lib.rs"]
+
 INTRO = """\
 Licence notices for satkeep-mobile
 ==================================
 
-Satkeep's own code is under the MIT licence, in the file LICENSE. The library
-also contains the crates (Rust packages) listed here, each under its own
-licence. None of them was changed. The texts are below the list.
+Satkeep's own code is under the MIT licence, in the file LICENSE. Part of it,
+which talks to the Satkeep card, was ported from Satochip's code:
+
+{ported}
+
+The MIT licence's words, in the file LICENSE, apply to that part too.
+
+The library also contains the crates (Rust packages) listed here, each under
+its own licence. None of them was changed. The texts are below the list.
 
 Where a crate offers a choice ("OR"), all the texts it came with are here.
 CC0-1.0 asks for no notice; those crates are listed all the same.
@@ -58,6 +69,15 @@ RUST-LIBRARY-NOTICES.html, as Rust ships them.
 
 def run(*command):
     return subprocess.run(command, cwd=crate, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+def ported_notice():
+    """Satochip's notice, from the ported files themselves."""
+    files = [crate.parent / "satkeep-satochip/src" / name for name in PORTED]
+    found = {path.read_text(encoding="utf-8").splitlines()[0] for path in files}
+    if len(found) != 1 or not (line := found.pop()).startswith("// Portions ported from pysatochip"):
+        sys.exit("::error::the files ported from pysatochip don't all start with Satochip's notice")
+    return line.removeprefix("// ")
 
 
 def crates_in_the_library(targets):
@@ -95,7 +115,7 @@ def main():
             # The same words, however they're wrapped, are printed once.
             notices.setdefault(" ".join(text.split()), (text.strip("\n"), []))[1].append(f"{name}: {source}")
     sections = [f"{'-' * 78}\n" + "\n".join(users) + f"\n{'-' * 78}\n\n{text}\n" for text, users in notices.values()]
-    page = "\n".join([INTRO, "\n\n".join(listed) + "\n", *sections])
+    page = "\n".join([INTRO.format(ported=ported_notice()), "\n\n".join(listed) + "\n", *sections])
     (folder / "THIRD-PARTY-NOTICES.txt").write_text(page, encoding="utf-8", newline="\n")
     rust = pathlib.Path(run("rustc", "--print", "sysroot").strip(), "share/doc/rust/COPYRIGHT-library.html")
     shutil.copyfile(rust, folder / "RUST-LIBRARY-NOTICES.html")
