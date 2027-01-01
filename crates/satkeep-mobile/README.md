@@ -129,7 +129,7 @@ The Satkeep card (a Satochip), held to the iPhone. The design is the app's note 
 | `timedOut` | iOS's time for the session ran out |
 | `noNfc` | This phone can't read cards |
 | `busy` | iOS is using NFC for something else |
-| `left` | Satkeep went to the background |
+| `left` | Satkeep went to the background before the result was settled. If iOS closed its sheet first, as with the side button, the outcome is iOS's reason instead, usually `cancelled` |
 | `failed` | Anything else, including iOS ending the session for another reason, empty words, a second call while one runs, and no PIN field on screen, or more than one |
 
 **The PIN:**
@@ -137,7 +137,7 @@ The Satkeep card (a Satochip), held to the iPhone. The design is the app's note 
 - **One digit at a time, at the end only.** Nothing can paste, drop, dictate or fill in a whole PIN. Copy, cut, paste, select, dragging and iOS's menu are refused, and the cursor stays at the end.
 - **A key press is never just left out.** If the field can't take one, the whole PIN is refused: several digits at once, a letter from a hardware keyboard, a 17th digit, or a change that isn't at the end. The digits are wiped, the dots stay, and `isReady` is `false` until every dot is deleted. Otherwise what's typed next would look like the whole PIN, and sending it would use up one of the card's tries.
 - **`needsClearing` says so,** from the refused key press until every dot is gone, so the app can tell the owner to delete and type again. It doesn't say which key, why, or how many dots. The words are the app's, from Section 19. The reviewer agreed the design on 23 December 2026, and brief 3.50 has the words. **The app doesn't use it yet:** that comes with its screens for adding a card.
-- **AutoFill:** Apple gives no setting that's promised to turn it off for a password field. This one says it's for a one-time code (`oneTimeCode`), which developers report keeps passwords from being offered. iOS might then offer a code from Messages, and tapping it would be refused the same way (a one-digit code would go in). **Only the iPhone check can show what iOS really offers.** If it offers AutoFill, or to save the PIN, the field is replaced by our own number pad, as agreed.
+- **AutoFill:** Apple gives no setting that's promised to turn it off for a password field. This one says it's for a one-time code (`oneTimeCode`), which developers report keeps passwords from being offered. iOS might then offer a code from Messages. **On an iPhone it did, and the code went in:** see "Known problems in 0.4.0", below.
 - **Used once.** `addCard` empties the field when it starts. The numbers are given to one call to Rust, then wiped, whatever happens. The field is also emptied when Satkeep goes to the background, and when its screen closes.
 - **It isn't hidden from the app's own native code,** which runs in the same process: that could still find the text field inside the view, count its stand-ins, or read memory. The package gives it no way to, and the text field ignores another delegate and shows no digits when printed. JavaScript has no such way in.
 - **What's left:** the one digit iOS passes in at a time, and copies of the numbers in registers and on the stack. They can't be wiped, and they're short-lived.
@@ -145,13 +145,18 @@ The Satkeep card (a Satochip), held to the iPhone. The design is the app's note 
 
 **The session:**
 - **One call at a time.** A second while one runs is `failed`. It takes no PIN and changes nothing.
-- **Going to the background gives `left`,** even if the key was already read. The session ends at once. If a result comes while Satkeep is only inactive, as when the side button is pressed or the sheet is closing, it waits up to 5 seconds to see which way it goes. iOS's sheet should only make Satkeep inactive, which isn't leaving; the iPhone check shows whether it does.
+- **Going to the background gives `left`,** even if the key was already read. The session ends at once. If a result comes while Satkeep is only inactive, as when the sheet is closing, it waits up to 5 seconds to see which way it goes. iOS's sheet only makes Satkeep inactive, which isn't leaving: the iPhone check showed it.
+- **Unless iOS closes its sheet first.** With the sheet up, the side button gave `cancelled` on an iPhone (1 January 2027): iOS closed the sheet as cancelled before Satkeep was in the background. So `left` means Satkeep was in the background before the result was settled. Otherwise the outcome is iOS's reason. The field still empties itself when Satkeep goes to the background.
 - **Only a Satochip, alone.** With two cards there, or another kind, it keeps looking. It checks the card ID iOS selected, so another ID in the app's list changes nothing.
 - **One session, one card, one call to Rust,** on a queue of its own. Rust waits there for each answer, and the wait ends if the session does.
 - **Once the link breaks, nothing more is sent on it.** Two commands at once break it, and a late answer to an earlier command isn't taken.
 - **Nothing is logged,** in any build: not a command, an answer or its length. `check-phone-key.py` refuses the usual ways to log, print or crash with a message, by name.
 - **Before real bitcoin,** `checkCardForTest` and `showRefusedSheetForTest` are compiled out of any build that isn't the test app, with the phone key's two test calls.
 - iOS's NFC, the PIN field and going to the background are each behind a small interface, with stand-ins in the tests only.
+
+**Known problems in 0.4.0,** found on Brent's iPhone on 1 January 2027 (iOS 27.2.1, with the test card). Both are in the PIN field. The field is being replaced by our own number pad: the plan is in the app's note (private for now), and the fix comes in a later version.
+- **A code from a text message goes in as a PIN.** With the field open, a text with a six-digit code came in. iOS offered the code above the keypad, and tapping it gave six dots, `isReady` true and `needsClearing` false. iOS put the code in one digit at a time, each at the end, which the field can't tell from typing. The simulator test played it as several digits at once, as developers report, so it didn't catch this. Pressing Add my card then would send the code as the PIN, and use one of the card's tries.
+- **The keypad can't be put away.** iOS's number keypad has no return key, and the field closes it only when the PIN is taken. So an app that doesn't make room for it can't reach what's under it. On the test screen, only leaving Satkeep closed it.
 
 **The app must have,** or iOS refuses: the reason for reading the card (`NFCReaderUsageDescription`), the card ID `5361746F43686970`, and the NFC entitlement. They come with the app's pull request.
 
