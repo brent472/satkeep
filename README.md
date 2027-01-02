@@ -108,6 +108,12 @@ Satkeep holds keys, so every dependency is a risk worth weighing.
   - licences that aren't permissive
 - `Cargo.lock` is committed, so every build uses the same, reviewed versions.
 
+**Open alerts with no fix yet:**
+
+| Alert | Package | Where | What we do |
+| --- | --- | --- | --- |
+| Dependabot #64, [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) (medium, opened 22 December 2026) | Pillow 13.0.0: ImageMath's integer division and modulo can trigger a hardware exception. Versions up to 13.0.0 are affected | [`.github/ledger/speculos-requirements.txt`](.github/ledger/speculos-requirements.txt), used only by the CI's Ledger emulator. Nothing Satkeep ships uses Pillow | No fixed version is published yet (2 January 2027), so nothing changes. Once one has been out 14 days, the pin moves to it, as on 20 December 2026 |
+
 ## Checks
 
 Every pull request runs [CI](.github/workflows/ci.yml):
